@@ -1,0 +1,7 @@
+D:\AI-Control-Board-V1\src-tauri\target\release\deps\dunce-c783b3ba394e11f1.d: C:\Users\Pontus\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\dunce-1.0.5\src\lib.rs
+
+D:\AI-Control-Board-V1\src-tauri\target\release\deps\libdunce-c783b3ba394e11f1.rlib: C:\Users\Pontus\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\dunce-1.0.5\src\lib.rs
+
+D:\AI-Control-Board-V1\src-tauri\target\release\deps\libdunce-c783b3ba394e11f1.rmeta: C:\Users\Pontus\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\dunce-1.0.5\src\lib.rs
+
+C:\Users\Pontus\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\dunce-1.0.5\src\lib.rs:

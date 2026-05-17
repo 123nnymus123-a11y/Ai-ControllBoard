@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AI Control Board",
+  "version": "0.1.0",
+  "identifier": "com.aicontrolboard.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm --filter web dev --port 1420",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm --filter web build:desktop",
+    "frontendDist": "../apps/web/out"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "AI Control Board",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "nsis",
+    "icon": [
+      "icons/icon.ico"
+    ]
+  }
+}

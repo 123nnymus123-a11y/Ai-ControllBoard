@@ -1,0 +1,82 @@
+AI CODER CONTEXT FILE — DEV WARROOM DASHBOARD
+
+Project goal:
+Build a visual AI development dashboard that turns messy app ideas into structured architecture maps, notes, tasks, agent workflows, and reviewable code proposals. The product is a planning-first “development war room”, not just another AI chat interface.
+
+Core stack:
+- Language: TypeScript everywhere
+- Frontend: Next.js + React
+- UI: Tailwind CSS + shadcn/ui + Radix UI
+- Visual canvas / WarMap: React Flow / XYFlow
+- Backend API: Fastify + Zod
+- Database: PostgreSQL + pgvector
+- Queue/background jobs: Redis + BullMQ
+- Package manager: pnpm workspaces
+- VS Code integration later: VS Code extension in TypeScript
+- Desktop later: Tauri, not Electron-first
+
+Frontend state architecture:
+Use two separate state layers:
+1. TanStack Query for server state:
+   - projects
+   - notes
+   - WarMap nodes/edges loaded from backend
+   - agent runs
+   - task status
+   - decision history
+   - code change proposals
+   - streaming/backend-synced data where possible
+
+2. Zustand for local UI/client state:
+   - selected WarMap node
+   - open side panels
+   - canvas viewport state
+   - active tab/filter/search
+   - temporary drag/drop state
+   - unsaved local note edits
+   - command palette state
+   - modal visibility
+   - local agent panel layout
+
+Rule:
+Do not put server data directly into Zustand unless there is a clear reason. TanStack Query owns remote data. Zustand owns local UI state.
+
+
+
+Important coding rules:
+
+- Use TypeScript strict mode.
+- Use Zod schemas for all API input/output.
+- Reuse existing components before creating new ones.
+- Keep components small and focused.
+- Separate server state from local UI state.
+- Every agent output should include: summary, files affected, risk level, tests run, and next suggested action.
+- Do not add new folders, libraries, or architectural patterns without updating project documentation.
+- Use predictable file names and folder structure so AI agents can navigate the repo easily.
+
+Suggested repo structure:
+apps/
+  web/                Next.js dashboard
+  vscode-extension/   VS Code extension later
+  desktop/            Tauri shell later
+
+services/
+  api/                Fastify API
+  agent-worker/       BullMQ background agent jobs
+  repo-runner/        Git/test/sandbox runner later
+
+packages/
+  ui/                 shared UI components
+  db/                 database schema/client
+  shared/             shared TypeScript types
+  warmap-core/        WarMap graph logic
+  agent-tools/        structured agent tools
+  prompts/            versioned prompts
+  config/             shared lint/tsconfig/prettier
+
+Design direction:
+ serious, dense but clean. Inspired by Linear, VS Code, Raycast, Miro, Obsidian graph view. Avoid childish AI-chat styling.
+
+
+
+Do not run LLM's locally.

@@ -1,0 +1,17 @@
+[package]
+name = "ai-control-board-v1"
+version = "0.1.0"
+description = "AI Control Board desktop shell"
+authors = ["you"]
+license = ""
+repository = ""
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2.0.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0.0", features = [] }
+rfd = "0.15.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
