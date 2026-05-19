@@ -2,8 +2,24 @@ import { z } from "zod";
 import {
   activityFilters,
   apiAuthTypes,
+  apiEnvironmentConfigStatuses,
+  apiEnvironmentNames,
+  apiHealthStatuses,
   apiRequirementStatuses,
+  apiReviewCadences,
+  apiSecretStatuses,
   apiSourceTypes,
+  apiWebhookStatuses,
+  backendCostAreas,
+  backendCostProviders,
+  backendEnvironments,
+  backendReliabilityKinds,
+  backendRequirementGroups,
+  backendSeverities,
+  backendSourceTypes,
+  backendStatuses,
+  backendStorageKinds,
+  backendUsageSnapshotKinds,
   captureTypes,
   defaultWorkspaceLayout,
   defaultWarMapViews,
@@ -156,6 +172,35 @@ export const apiCostEstimateSchema = z.object({
   high: z.number().min(0).default(0),
 });
 
+export const apiEnvironmentRecordSchema = z.object({
+  environment: z.enum(apiEnvironmentNames),
+  enabled: z.boolean().default(false),
+  configStatus: z.enum(apiEnvironmentConfigStatuses).default("Needed"),
+  secretName: z.string().default(""),
+  secretStatus: z.enum(apiSecretStatuses).default("Unknown"),
+  healthStatus: z.enum(apiHealthStatuses).default("Unknown"),
+  quotaStatus: z.string().default("Unknown"),
+  expectedMonthlyCost: z.number().min(0).default(0),
+  notes: z.string().default(""),
+  lastVerifiedAt: timestamp.optional(),
+});
+
+export const apiProviderComparisonSchema = z.object({
+  id: z.string(),
+  providerName: z.string(),
+  pricingUrl: z.string().optional(),
+  billingModel: z.string().default("Usage based"),
+  freeTier: z.string().default(""),
+  usageAssumptions: z.string().default(""),
+  supportPlan: z.string().default(""),
+  egressNotes: z.string().default(""),
+  low: z.number().min(0).default(0),
+  expected: z.number().min(0).default(0),
+  high: z.number().min(0).default(0),
+  recommended: z.boolean().default(false),
+  recommendationReason: z.string().default(""),
+});
+
 export const apiRequirementSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -177,6 +222,54 @@ export const apiRequirementSchema = z.object({
   }),
   citationUrl: z.string().optional(),
   researchedAt: timestamp.optional(),
+  environments: z.array(apiEnvironmentRecordSchema).default([
+    {
+      environment: "Local",
+      enabled: true,
+      configStatus: "Needed",
+      secretName: "",
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: 0,
+      notes: "",
+    },
+    {
+      environment: "Staging",
+      enabled: false,
+      configStatus: "Needed",
+      secretName: "",
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: 0,
+      notes: "",
+    },
+    {
+      environment: "Production",
+      enabled: false,
+      configStatus: "Needed",
+      secretName: "",
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: 0,
+      notes: "",
+    },
+  ]),
+  providerComparisons: z.array(apiProviderComparisonSchema).default([]),
+  ownerRoleId: z.string().default(""),
+  linkedTaskIds: z.array(z.string()).default([]),
+  linkedDecisionIds: z.array(z.string()).default([]),
+  reviewCadence: z.enum(apiReviewCadences).default("Monthly"),
+  nextReviewAt: z.string().optional(),
+  approvedDecisionId: z.string().optional(),
+  operationalStatus: z.enum(apiHealthStatuses).default("Unknown"),
+  lastHealthyAt: timestamp.optional(),
+  lastIncidentAt: timestamp.optional(),
+  quotaNotes: z.string().default(""),
+  webhookStatus: z.enum(apiWebhookStatuses).default("Unknown"),
+  contractRenewalDate: z.string().optional(),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
@@ -190,8 +283,79 @@ export const apiResearchItemSchema = z.object({
   citationUrl: z.string().optional(),
   confidence: z.number().min(0).max(100).default(50),
   relatedApiIds: z.array(z.string()).default([]),
+  providerName: z.string().default(""),
+  pros: z.string().default(""),
+  cons: z.string().default(""),
+  risks: z.string().default(""),
+  slaNotes: z.string().default(""),
+  complianceFit: z.string().default(""),
+  contractConstraints: z.string().default(""),
+  finalRecommendation: z.string().default(""),
+  recommendationRationale: z.string().default(""),
   createdAt: timestamp,
   updatedAt: timestamp,
+});
+
+const backendBaseRecordSchema = z.object({
+  id: z.string(),
+  status: z.enum(backendStatuses).default("Planned"),
+  sourceType: z.enum(backendSourceTypes).default("Manual"),
+  lastUpdatedAt: timestamp,
+  linkedNodeIds: z.array(z.string()).default([]),
+  evidenceUrl: z.string().optional(),
+  environment: z.enum(backendEnvironments).optional(),
+  notes: z.string().default(""),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+
+export const backendHostingRequirementSchema = backendBaseRecordSchema.extend({
+  title: z.string(),
+  group: z.enum(backendRequirementGroups).default("Runtime"),
+  requiredForProduction: z.boolean().default(true),
+  owner: z.string().default(""),
+});
+
+export const backendProviderEstimateSchema = backendBaseRecordSchema.extend({
+  provider: z.enum(backendCostProviders),
+  costArea: z.enum(backendCostAreas),
+  low: z.number().min(0).default(0),
+  expected: z.number().min(0).default(0),
+  high: z.number().min(0).default(0),
+  assumptions: z.string().default(""),
+  recommended: z.boolean().default(false),
+  recommendationReason: z.string().default(""),
+});
+
+export const backendSecurityCheckSchema = backendBaseRecordSchema.extend({
+  title: z.string(),
+  control: z.string().default("General"),
+  severity: z.enum(backendSeverities).default("Medium"),
+  loggingCoverage: z.boolean().default(false),
+});
+
+export const backendStorageProfileSchema = backendBaseRecordSchema.extend({
+  label: z.string(),
+  kind: z.enum(backendStorageKinds).default("Database"),
+  sizeGb: z.number().min(0).optional(),
+  dailyGrowthGb: z.number().min(0).optional(),
+});
+
+export const backendUsageSnapshotSchema = backendBaseRecordSchema.extend({
+  kind: z.enum(backendUsageSnapshotKinds).default("Estimate"),
+  requestsPerMinute: z.number().min(0).optional(),
+  activeUsers: z.number().min(0).optional(),
+  jobRuns: z.number().min(0).optional(),
+  queueDepth: z.number().min(0).optional(),
+  apiErrorRate: z.number().min(0).optional(),
+  latencyP95Ms: z.number().min(0).optional(),
+  saturationPercent: z.number().min(0).max(100).optional(),
+});
+
+export const backendReliabilitySignalSchema = backendBaseRecordSchema.extend({
+  title: z.string(),
+  kind: z.enum(backendReliabilityKinds).default("Health checks"),
+  value: z.string().default(""),
 });
 
 export const activitySchema = z.object({
@@ -265,6 +429,12 @@ export const documentSchema = z.object({
   decisions: z.array(decisionSchema),
   apiRequirements: z.array(apiRequirementSchema).default([]),
   apiResearchItems: z.array(apiResearchItemSchema).default([]),
+  backendHostingRequirements: z.array(backendHostingRequirementSchema).default([]),
+  backendProviderEstimates: z.array(backendProviderEstimateSchema).default([]),
+  backendSecurityChecks: z.array(backendSecurityCheckSchema).default([]),
+  backendStorageProfiles: z.array(backendStorageProfileSchema).default([]),
+  backendUsageSnapshots: z.array(backendUsageSnapshotSchema).default([]),
+  backendReliabilitySignals: z.array(backendReliabilitySignalSchema).default([]),
   activities: z.array(activitySchema),
   roles: z.array(roleSchema),
   layout: layoutSchema,

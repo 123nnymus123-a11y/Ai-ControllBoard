@@ -50,6 +50,92 @@ export const apiSourceTypes = [
   "AI suggestion",
   "Research",
 ] as const;
+export const apiEnvironmentNames = ["Local", "Staging", "Production"] as const;
+export const apiEnvironmentConfigStatuses = [
+  "Not needed",
+  "Needed",
+  "Configured",
+  "Blocked",
+] as const;
+export const apiSecretStatuses = ["Unknown", "Present", "Missing"] as const;
+export const apiHealthStatuses = [
+  "Unknown",
+  "Healthy",
+  "Degraded",
+  "Failing",
+  "Rate-limited",
+] as const;
+export const apiWebhookStatuses = [
+  "Not used",
+  "Unknown",
+  "Healthy",
+  "Failing",
+] as const;
+export const apiReviewCadences = [
+  "None",
+  "Weekly",
+  "Monthly",
+  "Quarterly",
+] as const;
+export const apiSignalKinds = [
+  "Possible",
+  "Required dependency",
+  "Provider choice",
+] as const;
+export const backendSourceTypes = ["Manual", "Inferred", "Live"] as const;
+export const backendStatuses = [
+  "Missing",
+  "Planned",
+  "Partial",
+  "Implemented",
+  "Verified",
+  "Blocked",
+] as const;
+export const backendEnvironments = [
+  "Local",
+  "Staging",
+  "Production",
+  "All",
+] as const;
+export const backendSeverities = [
+  "Critical",
+  "High",
+  "Medium",
+  "Low",
+] as const;
+export const backendRequirementGroups = [
+  "Runtime",
+  "Infrastructure",
+  "Deployment",
+] as const;
+export const backendCostProviders = ["Render", "Railway", "Fly.io"] as const;
+export const backendCostAreas = [
+  "App compute",
+  "Database",
+  "Storage",
+  "Bandwidth / egress",
+  "Logs / observability",
+  "Background jobs",
+  "Support / governance",
+] as const;
+export const backendStorageKinds = [
+  "Database",
+  "Object storage",
+  "Logs",
+  "Backups",
+] as const;
+export const backendUsageSnapshotKinds = ["Estimate", "Live"] as const;
+export const backendReliabilityKinds = [
+  "SLO / uptime",
+  "Health checks",
+  "Release",
+  "Rollback",
+  "Incident / alert",
+  "Queue / worker",
+  "Backup",
+  "Dependency",
+  "Capacity",
+] as const;
 export const riskLevels = ["Low", "Medium", "High"] as const;
 export const taskEstimates = ["XS", "S", "M", "L"] as const;
 export const nodeStatusOptions = [
@@ -112,6 +198,27 @@ export type Priority = (typeof priorities)[number];
 export type ApiRequirementStatus = (typeof apiRequirementStatuses)[number];
 export type ApiAuthType = (typeof apiAuthTypes)[number];
 export type ApiSourceType = (typeof apiSourceTypes)[number];
+export type ApiEnvironmentName = (typeof apiEnvironmentNames)[number];
+export type ApiEnvironmentConfigStatus =
+  (typeof apiEnvironmentConfigStatuses)[number];
+export type ApiSecretStatus = (typeof apiSecretStatuses)[number];
+export type ApiHealthStatus = (typeof apiHealthStatuses)[number];
+export type ApiWebhookStatus = (typeof apiWebhookStatuses)[number];
+export type ApiReviewCadence = (typeof apiReviewCadences)[number];
+export type ApiSignalKind = (typeof apiSignalKinds)[number];
+export type BackendSourceType = (typeof backendSourceTypes)[number];
+export type BackendStatus = (typeof backendStatuses)[number];
+export type BackendEnvironment = (typeof backendEnvironments)[number];
+export type BackendSeverity = (typeof backendSeverities)[number];
+export type BackendRequirementGroup =
+  (typeof backendRequirementGroups)[number];
+export type BackendCostProvider = (typeof backendCostProviders)[number];
+export type BackendCostArea = (typeof backendCostAreas)[number];
+export type BackendStorageKind = (typeof backendStorageKinds)[number];
+export type BackendUsageSnapshotKind =
+  (typeof backendUsageSnapshotKinds)[number];
+export type BackendReliabilityKind =
+  (typeof backendReliabilityKinds)[number];
 export type RiskLevel = (typeof riskLevels)[number];
 export type TaskEstimate = (typeof taskEstimates)[number];
 export type NodeStatus = (typeof nodeStatuses)[number];
@@ -316,6 +423,35 @@ export type ApiCostEstimate = {
   high: number;
 };
 
+export type ApiEnvironmentRecord = {
+  environment: ApiEnvironmentName;
+  enabled: boolean;
+  configStatus: ApiEnvironmentConfigStatus;
+  secretName: string;
+  secretStatus: ApiSecretStatus;
+  healthStatus: ApiHealthStatus;
+  quotaStatus: string;
+  expectedMonthlyCost: number;
+  notes: string;
+  lastVerifiedAt?: string;
+};
+
+export type ApiProviderComparison = {
+  id: string;
+  providerName: string;
+  pricingUrl?: string;
+  billingModel: string;
+  freeTier: string;
+  usageAssumptions: string;
+  supportPlan: string;
+  egressNotes: string;
+  low: number;
+  expected: number;
+  high: number;
+  recommended: boolean;
+  recommendationReason: string;
+};
+
 export type ApiRequirement = {
   id: string;
   name: string;
@@ -333,6 +469,20 @@ export type ApiRequirement = {
   estimatedMonthlyCost: ApiCostEstimate;
   citationUrl?: string;
   researchedAt?: string;
+  environments: ApiEnvironmentRecord[];
+  providerComparisons: ApiProviderComparison[];
+  ownerRoleId: string;
+  linkedTaskIds: string[];
+  linkedDecisionIds: string[];
+  reviewCadence: ApiReviewCadence;
+  nextReviewAt?: string;
+  approvedDecisionId?: string;
+  operationalStatus: ApiHealthStatus;
+  lastHealthyAt?: string;
+  lastIncidentAt?: string;
+  quotaNotes: string;
+  webhookStatus: ApiWebhookStatus;
+  contractRenewalDate?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -346,6 +496,15 @@ export type ApiResearchItem = {
   citationUrl?: string;
   confidence: number;
   relatedApiIds: string[];
+  providerName: string;
+  pros: string;
+  cons: string;
+  risks: string;
+  slaNotes: string;
+  complianceFit: string;
+  contractConstraints: string;
+  finalRecommendation: string;
+  recommendationRationale: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -361,8 +520,86 @@ export type ApiRequirementSuggestion = {
   confidence: number;
   linkedNodeIds: string[];
   rationale: string;
+  signalKind: ApiSignalKind;
   billingModel: string;
   estimatedMonthlyCost: ApiCostEstimate;
+};
+
+export type BackendRecordBase = {
+  id: string;
+  status: BackendStatus;
+  sourceType: BackendSourceType;
+  lastUpdatedAt: string;
+  linkedNodeIds: string[];
+  evidenceUrl?: string;
+  environment?: BackendEnvironment;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BackendHostingRequirement = BackendRecordBase & {
+  title: string;
+  group: BackendRequirementGroup;
+  requiredForProduction: boolean;
+  owner: string;
+};
+
+export type BackendProviderEstimate = BackendRecordBase & {
+  provider: BackendCostProvider;
+  costArea: BackendCostArea;
+  low: number;
+  expected: number;
+  high: number;
+  assumptions: string;
+  recommended: boolean;
+  recommendationReason: string;
+};
+
+export type BackendSecurityCheck = BackendRecordBase & {
+  title: string;
+  control: string;
+  severity: BackendSeverity;
+  loggingCoverage: boolean;
+};
+
+export type BackendStorageProfile = BackendRecordBase & {
+  label: string;
+  kind: BackendStorageKind;
+  sizeGb?: number;
+  dailyGrowthGb?: number;
+};
+
+export type BackendUsageSnapshot = BackendRecordBase & {
+  kind: BackendUsageSnapshotKind;
+  requestsPerMinute?: number;
+  activeUsers?: number;
+  jobRuns?: number;
+  queueDepth?: number;
+  apiErrorRate?: number;
+  latencyP95Ms?: number;
+  saturationPercent?: number;
+};
+
+export type BackendReliabilitySignal = BackendRecordBase & {
+  title: string;
+  kind: BackendReliabilityKind;
+  value: string;
+};
+
+export type BackendSuggestionKind =
+  | "hosting"
+  | "security"
+  | "reliability";
+
+export type BackendSuggestion = {
+  id: string;
+  kind: BackendSuggestionKind;
+  title: string;
+  detail: string;
+  status: BackendStatus;
+  sourceType: BackendSourceType;
+  linkedNodeIds: string[];
 };
 
 export type ActivityEvent = {
@@ -395,6 +632,12 @@ export type WarRoomDocument = {
   decisions: Decision[];
   apiRequirements: ApiRequirement[];
   apiResearchItems: ApiResearchItem[];
+  backendHostingRequirements: BackendHostingRequirement[];
+  backendProviderEstimates: BackendProviderEstimate[];
+  backendSecurityChecks: BackendSecurityCheck[];
+  backendStorageProfiles: BackendStorageProfile[];
+  backendUsageSnapshots: BackendUsageSnapshot[];
+  backendReliabilitySignals: BackendReliabilitySignal[];
   activities: ActivityEvent[];
   roles: PlanningRole[];
   layout: WorkspaceLayout;

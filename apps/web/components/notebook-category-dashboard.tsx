@@ -3,18 +3,26 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  Bot,
   CheckCircle2,
   Clock3,
   ClipboardCheck,
+  Database,
   DollarSign,
   FileSearch,
+  Gauge,
   GitBranch,
+  HardDrive,
+  HeartPulse,
   KeyRound,
   Lightbulb,
   Link2,
+  LockKeyhole,
   Plus,
+  RadioTower,
   Search,
+  Server,
+  ShieldCheck,
+  Table2,
   Trash2,
   Wand2,
   X,
@@ -26,18 +34,56 @@ import { ControlButton } from "@/components/control-button";
 import { useWarRoomStore } from "@/lib/store";
 import {
   apiAuthTypes,
+  apiEnvironmentConfigStatuses,
+  apiEnvironmentNames,
+  apiHealthStatuses,
   apiRequirementStatuses,
+  apiReviewCadences,
+  apiSecretStatuses,
   apiSourceTypes,
+  apiWebhookStatuses,
+  backendCostAreas,
+  backendCostProviders,
+  backendEnvironments,
+  backendReliabilityKinds,
+  backendRequirementGroups,
+  backendSeverities,
+  backendSourceTypes,
+  backendStatuses,
+  backendStorageKinds,
+  backendUsageSnapshotKinds,
   priorities,
   type ApiAuthType,
+  type ApiEnvironmentName,
+  type ApiHealthStatus,
+  type ApiProviderComparison,
   type ApiRequirement,
   type ApiRequirementSuggestion,
   type ApiRequirementStatus,
   type ApiResearchItem,
   type ApiSourceType,
+  type BackendCostArea,
+  type BackendCostProvider,
+  type BackendEnvironment,
+  type BackendHostingRequirement,
+  type BackendProviderEstimate,
+  type BackendReliabilityKind,
+  type BackendReliabilitySignal,
+  type BackendRequirementGroup,
+  type BackendSecurityCheck,
+  type BackendSeverity,
+  type BackendSourceType,
+  type BackendStatus,
+  type BackendStorageKind,
+  type BackendStorageProfile,
+  type BackendSuggestion,
+  type BackendUsageSnapshot,
+  type BackendUsageSnapshotKind,
   type Note,
   type NoteCategory,
   type Priority,
+  type Task,
+  type Decision,
   type WarMapNode,
 } from "@/lib/types";
 import { cn, formatDate, nowIso } from "@/lib/utils";
@@ -122,6 +168,17 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
     return <ApiIntegrationsDashboard notes={notes} nodes={nodes} />;
   }
 
+  if (category === "Backend") {
+    return (
+      <BackendDashboard
+        notes={notes}
+        tasks={tasks}
+        decisions={decisions}
+        nodes={nodes}
+      />
+    );
+  }
+
   return (
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-3 overflow-y-auto p-3 max-xl:grid-cols-1">
         <section className="grid auto-rows-min grid-cols-3 gap-3 max-lg:grid-cols-1">
@@ -175,13 +232,1206 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
   );
 }
 
+type BackendDashboardTab = "overview" | "requirements" | "costs" | "security" | "usage" | "ops";
+
+const backendTabs: Array<{ id: BackendDashboardTab; label: string; icon: ReactNode }> = [
+  { id: "overview", label: "Overview", icon: <Server size={14} /> },
+  { id: "requirements", label: "Hosting Requirements", icon: <ClipboardCheck size={14} /> },
+  { id: "costs", label: "Provider Costs", icon: <DollarSign size={14} /> },
+  { id: "security", label: "Security Overview", icon: <ShieldCheck size={14} /> },
+  { id: "usage", label: "Data & Usage", icon: <Database size={14} /> },
+  { id: "ops", label: "Ops & Reliability", icon: <HeartPulse size={14} /> },
+];
+
+const securityControls = [
+  "Authentication",
+  "Authorization",
+  "Input validation",
+  "Secret management",
+  "Encryption in transit",
+  "Encryption at rest",
+  "Rate limiting",
+  "Audit logging",
+  "Dependency review",
+  "Backup protection",
+];
+
+const securityLoggingControls = [
+  "Auth failures",
+  "Authorization failures",
+  "Validation failures",
+  "Config changes",
+  "Admin actions",
+  "Data import / export",
+  "Backend connection failures",
+];
+
+const defaultBackendCostRows: Array<
+  Pick<BackendProviderEstimate, "provider" | "costArea" | "low" | "expected" | "high" | "assumptions" | "recommended" | "recommendationReason">
+> = backendCostProviders.flatMap((provider) =>
+  backendCostAreas.map((costArea) => {
+    const base = provider === "Railway" ? 1.1 : provider === "Fly.io" ? 0.95 : 1;
+    const expected = {
+      "App compute": 18,
+      Database: 20,
+      Storage: 5,
+      "Bandwidth / egress": 8,
+      "Logs / observability": 10,
+      "Background jobs": 12,
+      "Support / governance": provider === "Render" ? 0 : provider === "Railway" ? 5 : 8,
+    }[costArea] * base;
+    return {
+      provider,
+      costArea,
+      low: Math.round(expected * 0.45),
+      expected: Math.round(expected),
+      high: Math.round(expected * 2.8),
+      assumptions: "Planning estimate until provider plan and telemetry are confirmed.",
+      recommended: provider === "Render" && costArea === "App compute",
+      recommendationReason: provider === "Render" ? "Straightforward web service plus managed database path for v1." : "",
+    };
+  }),
+);
+
+function BackendDashboard({
+  notes,
+  tasks,
+  decisions,
+  nodes,
+}: {
+  notes: Note[];
+  tasks: Task[];
+  decisions: Decision[];
+  nodes: WarMapNode[];
+}) {
+  const [activeTab, setActiveTab] = useState<BackendDashboardTab>("overview");
+  const hostingRequirements = useWarRoomStore((state) => state.backendHostingRequirements);
+  const providerEstimates = useWarRoomStore((state) => state.backendProviderEstimates);
+  const securityChecks = useWarRoomStore((state) => state.backendSecurityChecks);
+  const storageProfiles = useWarRoomStore((state) => state.backendStorageProfiles);
+  const usageSnapshots = useWarRoomStore((state) => state.backendUsageSnapshots);
+  const reliabilitySignals = useWarRoomStore((state) => state.backendReliabilitySignals);
+  const addHostingRequirement = useWarRoomStore((state) => state.addBackendHostingRequirement);
+  const updateHostingRequirement = useWarRoomStore((state) => state.updateBackendHostingRequirement);
+  const deleteHostingRequirement = useWarRoomStore((state) => state.deleteBackendHostingRequirement);
+  const addProviderEstimate = useWarRoomStore((state) => state.addBackendProviderEstimate);
+  const updateProviderEstimate = useWarRoomStore((state) => state.updateBackendProviderEstimate);
+  const deleteProviderEstimate = useWarRoomStore((state) => state.deleteBackendProviderEstimate);
+  const addSecurityCheck = useWarRoomStore((state) => state.addBackendSecurityCheck);
+  const updateSecurityCheck = useWarRoomStore((state) => state.updateBackendSecurityCheck);
+  const deleteSecurityCheck = useWarRoomStore((state) => state.deleteBackendSecurityCheck);
+  const addStorageProfile = useWarRoomStore((state) => state.addBackendStorageProfile);
+  const updateStorageProfile = useWarRoomStore((state) => state.updateBackendStorageProfile);
+  const deleteStorageProfile = useWarRoomStore((state) => state.deleteBackendStorageProfile);
+  const addUsageSnapshot = useWarRoomStore((state) => state.addBackendUsageSnapshot);
+  const updateUsageSnapshot = useWarRoomStore((state) => state.updateBackendUsageSnapshot);
+  const deleteUsageSnapshot = useWarRoomStore((state) => state.deleteBackendUsageSnapshot);
+  const addReliabilitySignal = useWarRoomStore((state) => state.addBackendReliabilitySignal);
+  const updateReliabilitySignal = useWarRoomStore((state) => state.updateBackendReliabilitySignal);
+  const deleteReliabilitySignal = useWarRoomStore((state) => state.deleteBackendReliabilitySignal);
+
+  const backendNodes = useMemo(() => backendRelevantNodes(nodes), [nodes]);
+  const suggestions = useMemo(
+    () => inferBackendSuggestions(backendNodes, hostingRequirements, securityChecks, reliabilitySignals),
+    [backendNodes, hostingRequirements, reliabilitySignals, securityChecks],
+  );
+  const virtualCostRows = useMemo(() => toVirtualProviderRows(), []);
+  const visibleProviderEstimates = providerEstimates.length ? providerEstimates : virtualCostRows;
+  const readiness = useMemo(() => backendReadiness(hostingRequirements), [hostingRequirements]);
+  const securityBlockers = useMemo(() => backendSecurityBlockers(securityChecks), [securityChecks]);
+  const storageSummary = useMemo(() => backendStorageSummary(storageProfiles), [storageProfiles]);
+  const usageSummary = useMemo(() => backendUsageSummary(usageSnapshots), [usageSnapshots]);
+  const costSummary = useMemo(() => providerCostSummary(visibleProviderEstimates), [visibleProviderEstimates]);
+  const capacity = useMemo(
+    () => capacityForecast(storageProfiles, usageSnapshots),
+    [storageProfiles, usageSnapshots],
+  );
+  const backendNotes = notes.filter((note) => note.category === "Backend");
+  const backendTasks = tasks.filter((task) => task.category === "Backend");
+  const backendDecisions = decisions.filter((decision) =>
+    decision.linkedNodeId ? backendNodes.some((node) => node.id === decision.linkedNodeId) : false,
+  );
+  const recommendedProvider = costSummary.recommendedProvider ?? "Not chosen";
+
+  function acceptSuggestion(suggestion: BackendSuggestion) {
+    if (suggestion.kind === "hosting") {
+      addHostingRequirement({
+        title: suggestion.title,
+        notes: suggestion.detail,
+        sourceType: suggestion.sourceType,
+        status: suggestion.status,
+        linkedNodeIds: suggestion.linkedNodeIds,
+        requiredForProduction: true,
+        environment: "Production",
+      });
+      return;
+    }
+    if (suggestion.kind === "security") {
+      addSecurityCheck({
+        title: suggestion.title,
+        control: suggestion.title,
+        notes: suggestion.detail,
+        sourceType: suggestion.sourceType,
+        status: suggestion.status,
+        severity: "High",
+        linkedNodeIds: suggestion.linkedNodeIds,
+        environment: "Production",
+      });
+      return;
+    }
+    addReliabilitySignal({
+      title: suggestion.title,
+      kind: suggestion.title.includes("Backup") ? "Backup" : suggestion.title.includes("Queue") ? "Queue / worker" : "Health checks",
+      value: "Needed",
+      notes: suggestion.detail,
+      sourceType: suggestion.sourceType,
+      status: suggestion.status,
+      linkedNodeIds: suggestion.linkedNodeIds,
+      environment: "Production",
+    });
+  }
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <section className="mb-3 grid grid-cols-6 gap-3 max-2xl:grid-cols-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        <BackendMetric label="Backend readiness" value={`${readiness.percent}%`} source="Inferred" tone="cyan" />
+        <BackendMetric label="Hosting target" value={recommendedProvider} source={costSummary.sourceType} tone="violet" />
+        <BackendMetric label="Expected / mo" value={formatCurrency(costSummary.expected)} source={costSummary.sourceType} tone="green" />
+        <BackendMetric label="Security blockers" value={securityBlockers.length} source={securityChecks.length ? "Manual" : "Inferred"} tone="amber" />
+        <BackendMetric label="Stored data" value={storageSummary.label} source={storageSummary.sourceType} tone="cyan" />
+        <BackendMetric label="Current usage" value={usageSummary.label} source={usageSummary.sourceType} tone="violet" />
+      </section>
+
+      <div className="mb-3 flex flex-wrap gap-1">
+        {backendTabs.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={cn(
+              "inline-flex h-9 items-center gap-2 rounded border px-3 text-xs",
+              activeTab === tab.id
+                ? "border-violet-300/30 bg-violet-300/10 text-violet-100"
+                : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
+            )}
+          >
+            {tab.icon}
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "overview" && (
+        <BackendOverviewTab
+          backendNodes={backendNodes}
+          notes={backendNotes}
+          tasks={backendTasks}
+          decisions={backendDecisions}
+          hostingRequirements={hostingRequirements}
+          securityBlockers={securityBlockers}
+          suggestions={suggestions}
+          readiness={readiness}
+          capacity={capacity}
+          onAcceptSuggestion={acceptSuggestion}
+        />
+      )}
+      {activeTab === "requirements" && (
+        <BackendRequirementsTab
+          requirements={hostingRequirements}
+          nodes={backendNodes}
+          onAdd={() => addHostingRequirement({ title: "Runtime requirement", group: "Runtime", environment: "Production" })}
+          onUpdate={updateHostingRequirement}
+          onDelete={deleteHostingRequirement}
+        />
+      )}
+      {activeTab === "costs" && (
+        <BackendCostsTab
+          estimates={visibleProviderEstimates}
+          persistedEstimateIds={new Set(providerEstimates.map((estimate) => estimate.id))}
+          onAdd={() => addProviderEstimate({ provider: "Render", costArea: "App compute", expected: 18, low: 8, high: 50, sourceType: "Manual" })}
+          onUpdate={(estimate, patch) => {
+            if (providerEstimates.some((item) => item.id === estimate.id)) {
+              updateProviderEstimate(estimate.id, patch);
+            } else {
+              addProviderEstimate({ ...estimate, ...patch, sourceType: "Manual" });
+            }
+          }}
+          onDelete={deleteProviderEstimate}
+        />
+      )}
+      {activeTab === "security" && (
+        <BackendSecurityTab
+          checks={securityChecks}
+          nodes={backendNodes}
+          onAdd={() => addSecurityCheck({ title: "Authentication", control: "Authentication", severity: "High", status: "Missing" })}
+          onUpdate={updateSecurityCheck}
+          onDelete={deleteSecurityCheck}
+        />
+      )}
+      {activeTab === "usage" && (
+        <BackendDataUsageTab
+          profiles={storageProfiles}
+          snapshots={usageSnapshots}
+          nodes={backendNodes}
+          onAddProfile={() => addStorageProfile({ label: "Primary database", kind: "Database", sourceType: "Manual" })}
+          onUpdateProfile={updateStorageProfile}
+          onDeleteProfile={deleteStorageProfile}
+          onAddSnapshot={() => addUsageSnapshot({ kind: "Estimate", sourceType: "Manual" })}
+          onUpdateSnapshot={updateUsageSnapshot}
+          onDeleteSnapshot={deleteUsageSnapshot}
+        />
+      )}
+      {activeTab === "ops" && (
+        <BackendOpsTab
+          signals={reliabilitySignals}
+          nodes={backendNodes}
+          capacity={capacity}
+          onAdd={() => addReliabilitySignal({ title: "Health check coverage", kind: "Health checks", value: "Not instrumented" })}
+          onUpdate={updateReliabilitySignal}
+          onDelete={deleteReliabilitySignal}
+        />
+      )}
+    </div>
+  );
+}
+
+function BackendOverviewTab({
+  backendNodes,
+  notes,
+  tasks,
+  decisions,
+  hostingRequirements,
+  securityBlockers,
+  suggestions,
+  readiness,
+  capacity,
+  onAcceptSuggestion,
+}: {
+  backendNodes: WarMapNode[];
+  notes: Note[];
+  tasks: Task[];
+  decisions: Decision[];
+  hostingRequirements: BackendHostingRequirement[];
+  securityBlockers: BackendSecurityCheck[];
+  suggestions: BackendSuggestion[];
+  readiness: { percent: number; completed: number; total: number };
+  capacity: { label: string; sourceType: BackendSourceType; reason: string };
+  onAcceptSuggestion: (suggestion: BackendSuggestion) => void;
+}) {
+  const inventory = ["API", "Auth", "Jobs", "Storage", "Queue", "Cache", "Worker"];
+  const environmentRows = backendEnvironments.filter((item) => item !== "All").map((environment) => {
+    const scoped = hostingRequirements.filter((item) => item.environment === environment || item.environment === "All");
+    const complete = scoped.filter(isBackendComplete).length;
+    return { environment, complete, total: scoped.length };
+  });
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="space-y-3">
+        <DashboardPanel title="Architecture Readiness" icon={<Gauge size={14} />}>
+          <div className="grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)]">
+            <div className="rounded border border-slate-800 bg-board-950/70 p-3">
+              <div className="text-[11px] uppercase text-slate-500">Production checklist</div>
+              <div className="mt-2 text-3xl font-semibold text-slate-100">{readiness.percent}%</div>
+              <div className="mt-1 text-xs text-slate-500">{readiness.completed} of {readiness.total || 0} complete</div>
+              <SourceBadge source="Inferred" className="mt-3" />
+            </div>
+            <div className="grid gap-2 md:grid-cols-2">
+              {inventory.map((item) => {
+                const matched = backendNodes.find((node) => nodeMatchesBackendService(node, item));
+                return (
+                  <div key={item} className="rounded border border-slate-800 bg-board-950/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-sm font-medium text-slate-200">{item}</div>
+                      <BackendStatusPill status={matched ? "Planned" : "Missing"} />
+                    </div>
+                    <div className="mt-1 truncate text-xs text-slate-500">{matched?.title ?? "No linked backend node"}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </DashboardPanel>
+        <DashboardPanel title="Environment Readiness" icon={<ClipboardCheck size={14} />}>
+          <div className="grid gap-2 md:grid-cols-3">
+            {environmentRows.map((row) => (
+              <div key={row.environment} className="rounded border border-slate-800 bg-board-950/70 p-3">
+                <div className="text-sm font-semibold text-slate-200">{row.environment}</div>
+                <div className="mt-1 text-xs text-slate-500">{row.total ? `${row.complete}/${row.total} requirements complete` : "No requirements tracked"}</div>
+              </div>
+            ))}
+          </div>
+        </DashboardPanel>
+        <BackendSuggestionsPanel suggestions={suggestions} onAccept={onAcceptSuggestion} />
+      </section>
+      <aside className="space-y-3">
+        <DashboardPanel title="Open Blockers" icon={<AlertTriangle size={14} />}>
+          <ItemList
+            empty="No critical or high blockers"
+            items={securityBlockers.slice(0, 6).map((item) => ({
+              id: item.id,
+              title: item.title,
+              meta: `${item.severity} / ${item.status}`,
+            }))}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="Linked Backend Nodes" icon={<GitBranch size={14} />}>
+          <ItemList
+            empty="No backend nodes yet"
+            items={backendNodes.slice(0, 8).map((node) => ({
+              id: node.id,
+              title: node.title,
+              meta: node.category,
+            }))}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="Recent Backend Work" icon={<Clock3 size={14} />}>
+          <ItemList
+            empty="No backend notes, tasks, or decisions"
+            items={[
+              ...notes.slice(0, 3).map((note) => ({ id: note.id, title: note.title, meta: `Note / ${formatDate(note.updatedAt)}` })),
+              ...tasks.slice(0, 3).map((task) => ({ id: task.id, title: task.title, meta: `${task.priority} / ${task.status}` })),
+              ...decisions.slice(0, 2).map((decision) => ({ id: decision.id, title: decision.title, meta: `Decision / ${decision.status}` })),
+            ]}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="Capacity Forecast" icon={<RadioTower size={14} />}>
+          <div className="rounded border border-slate-800 bg-board-950/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-slate-100">{capacity.label}</div>
+              <SourceBadge source={capacity.sourceType} />
+            </div>
+            <div className="mt-2 text-xs leading-5 text-slate-500">{capacity.reason}</div>
+          </div>
+        </DashboardPanel>
+      </aside>
+    </div>
+  );
+}
+
+function BackendRequirementsTab({
+  requirements,
+  nodes,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: {
+  requirements: BackendHostingRequirement[];
+  nodes: WarMapNode[];
+  onAdd: () => void;
+  onUpdate: (id: string, patch: Partial<BackendHostingRequirement>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <ControlButton onClick={onAdd} className="h-9 px-3 text-xs"><Plus size={13} /> Requirement</ControlButton>
+      </div>
+      {!requirements.length ? (
+        <EmptyState title="No hosting requirements tracked" body="Add runtime, infrastructure, and deployment constraints before choosing a host." />
+      ) : (
+        <div className="space-y-2">
+          {requirements.map((requirement) => (
+            <BackendRequirementRow key={requirement.id} requirement={requirement} nodes={nodes} onUpdate={onUpdate} onDelete={onDelete} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BackendRequirementRow({
+  requirement,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  requirement: BackendHostingRequirement;
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<BackendHostingRequirement>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-900/70 p-3">
+      <div className="grid gap-2 xl:grid-cols-[1.4fr_140px_130px_120px_110px_auto]">
+        <input value={requirement.title} onChange={(event) => onUpdate(requirement.id, { title: event.target.value })} className={fieldClass} />
+        <select value={requirement.group} onChange={(event) => onUpdate(requirement.id, { group: event.target.value as BackendRequirementGroup })} className={fieldClass}>
+          {backendRequirementGroups.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <BackendStatusSelect value={requirement.status} onChange={(status) => onUpdate(requirement.id, { status })} />
+        <BackendEnvironmentSelect value={requirement.environment} onChange={(environment) => onUpdate(requirement.id, { environment })} />
+        <BackendSourceSelect value={requirement.sourceType} onChange={(sourceType) => onUpdate(requirement.id, { sourceType })} />
+        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete requirement">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2 xl:grid-cols-[130px_160px_1fr_1.3fr]">
+        <label className="inline-flex h-9 items-center gap-2 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-400">
+          <input type="checkbox" checked={requirement.requiredForProduction} onChange={(event) => onUpdate(requirement.id, { requiredForProduction: event.target.checked })} />
+          Prod required
+        </label>
+        <input value={requirement.owner} onChange={(event) => onUpdate(requirement.id, { owner: event.target.value })} placeholder="Owner" className={fieldClass} />
+        <BackendNodeSelect nodes={nodes} linkedNodeIds={requirement.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(requirement.id, { linkedNodeIds })} />
+        <input value={requirement.evidenceUrl ?? ""} onChange={(event) => onUpdate(requirement.id, { evidenceUrl: event.target.value || undefined })} placeholder="Evidence URL" className={fieldClass} />
+      </div>
+      <textarea value={requirement.notes} onChange={(event) => onUpdate(requirement.id, { notes: event.target.value })} placeholder="Evidence or note" rows={2} className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+    </article>
+  );
+}
+
+function BackendCostsTab({
+  estimates,
+  persistedEstimateIds,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: {
+  estimates: BackendProviderEstimate[];
+  persistedEstimateIds: Set<string>;
+  onAdd: () => void;
+  onUpdate: (estimate: BackendProviderEstimate, patch: Partial<BackendProviderEstimate>) => void;
+  onDelete: (id: string) => void;
+}) {
+  const summaries = providerCostSummary(estimates);
+  const rowsByProvider = backendCostProviders.map((provider) => ({
+    provider,
+    rows: estimates.filter((estimate) => estimate.provider === provider),
+    total: providerTotal(estimates, provider),
+  }));
+
+  return (
+    <div className="space-y-3">
+      <section className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+        <BackendMetric label="Low / mo" value={formatCurrency(summaries.low)} source={summaries.sourceType} tone="green" />
+        <BackendMetric label="Expected / mo" value={formatCurrency(summaries.expected)} source={summaries.sourceType} tone="cyan" />
+        <BackendMetric label="High / mo" value={formatCurrency(summaries.high)} source={summaries.sourceType} tone="amber" />
+      </section>
+      <div className="flex justify-end">
+        <ControlButton onClick={onAdd} className="h-9 px-3 text-xs"><Plus size={13} /> Cost row</ControlButton>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <section className="space-y-3">
+          {rowsByProvider.map(({ provider, rows, total }) => (
+            <DashboardPanel key={provider} title={provider} icon={<DollarSign size={14} />}>
+              <div className="mb-3 grid grid-cols-3 gap-2">
+                <SmallStat label="Low" value={formatCurrency(total.low)} />
+                <SmallStat label="Expected" value={formatCurrency(total.expected)} />
+                <SmallStat label="High" value={formatCurrency(total.high)} />
+              </div>
+              <div className="space-y-2">
+                {rows.map((estimate) => (
+                  <BackendCostRow
+                    key={estimate.id}
+                    estimate={estimate}
+                    persisted={persistedEstimateIds.has(estimate.id)}
+                    onUpdate={onUpdate}
+                    onDelete={onDelete}
+                  />
+                ))}
+              </div>
+            </DashboardPanel>
+          ))}
+        </section>
+        <aside className="space-y-3">
+          <DashboardPanel title="Recommendation" icon={<Lightbulb size={14} />}>
+            <div className="rounded border border-violet-300/20 bg-violet-300/10 p-3">
+              <div className="text-sm font-semibold text-violet-100">{summaries.recommendedProvider ?? "Not chosen"}</div>
+              <div className="mt-2 text-xs leading-5 text-violet-100/70">{summaries.recommendationReason || "Choose a provider once assumptions and deployment needs are clear."}</div>
+              <SourceBadge source={summaries.sourceType} className="mt-3" />
+            </div>
+          </DashboardPanel>
+          <DashboardPanel title="Assumptions" icon={<FileSearch size={14} />}>
+            <ItemList
+              empty="No assumptions"
+              items={estimates.slice(0, 8).map((estimate) => ({
+                id: estimate.id,
+                title: `${estimate.provider}: ${estimate.costArea}`,
+                meta: estimate.assumptions || "No assumption text",
+              }))}
+            />
+          </DashboardPanel>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function BackendCostRow({
+  estimate,
+  persisted,
+  onUpdate,
+  onDelete,
+}: {
+  estimate: BackendProviderEstimate;
+  persisted: boolean;
+  onUpdate: (estimate: BackendProviderEstimate, patch: Partial<BackendProviderEstimate>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="rounded border border-slate-800 bg-board-950/70 p-2">
+      <div className="grid gap-2 md:grid-cols-[170px_90px_90px_90px_auto]">
+        <select value={estimate.costArea} onChange={(event) => onUpdate(estimate, { costArea: event.target.value as BackendCostArea })} className={fieldClass}>
+          {backendCostAreas.map((area) => <option key={area}>{area}</option>)}
+        </select>
+        <CostInput label="Low" value={estimate.low} onChange={(low) => onUpdate(estimate, { low })} />
+        <CostInput label="Expected" value={estimate.expected} onChange={(expected) => onUpdate(estimate, { expected })} />
+        <CostInput label="High" value={estimate.high} onChange={(high) => onUpdate(estimate, { high })} />
+        {persisted ? (
+          <button onClick={() => onDelete(estimate.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete cost row">
+            <Trash2 size={14} />
+          </button>
+        ) : (
+          <SourceBadge source="Inferred" className="self-end" />
+        )}
+      </div>
+      <input value={estimate.assumptions} onChange={(event) => onUpdate(estimate, { assumptions: event.target.value })} placeholder="Assumption" className={cn(fieldClass, "mt-2 w-full")} />
+    </div>
+  );
+}
+
+function BackendSecurityTab({
+  checks,
+  nodes,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: {
+  checks: BackendSecurityCheck[];
+  nodes: WarMapNode[];
+  onAdd: () => void;
+  onUpdate: (id: string, patch: Partial<BackendSecurityCheck>) => void;
+  onDelete: (id: string) => void;
+}) {
+  const counts = securitySeverityCounts(checks);
+  const missingCore = securityControls.filter((control) => !checks.some((check) => check.control === control || check.title === control));
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="space-y-3">
+        {checks.length === 0 && (
+          <div className="rounded border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
+            Missing instrumentation: no real auth, logging, deployment, or security evidence is tracked yet.
+          </div>
+        )}
+        <div className="flex justify-end">
+          <ControlButton onClick={onAdd} className="h-9 px-3 text-xs"><Plus size={13} /> Security check</ControlButton>
+        </div>
+        {!checks.length ? (
+          <EmptyState title="No backend security checks" body="Track controls as missing, partial, implemented, or verified with evidence." />
+        ) : (
+          <div className="space-y-2">
+            {checks.map((check) => (
+              <BackendSecurityRow key={check.id} check={check} nodes={nodes} onUpdate={onUpdate} onDelete={onDelete} />
+            ))}
+          </div>
+        )}
+      </section>
+      <aside className="space-y-3">
+        <DashboardPanel title="Severity Counts" icon={<AlertTriangle size={14} />}>
+          <div className="grid gap-2">
+            {backendSeverities.map((severity) => (
+              <SmallStat key={severity} label={severity} value={`${counts[severity] ?? 0}`} />
+            ))}
+          </div>
+        </DashboardPanel>
+        <DashboardPanel title="Missing Controls" icon={<LockKeyhole size={14} />}>
+          <ItemList
+            empty="Core controls are represented"
+            items={missingCore.map((control) => ({ id: control, title: control, meta: "Missing" }))}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="Security Logging" icon={<FileSearch size={14} />}>
+          <ItemList
+            empty="Logging coverage tracked"
+            items={securityLoggingControls.map((control) => ({
+              id: control,
+              title: control,
+              meta: checks.some((check) => check.loggingCoverage && check.notes.toLowerCase().includes(control.toLowerCase().split(" ")[0])) ? "Covered" : "Needs evidence",
+            }))}
+          />
+          <div className="mt-2 rounded border border-slate-800 bg-board-950/70 p-2 text-xs leading-5 text-slate-500">
+            Log coverage must exclude secrets, tokens, and sensitive personal data.
+          </div>
+        </DashboardPanel>
+      </aside>
+    </div>
+  );
+}
+
+function BackendSecurityRow({
+  check,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  check: BackendSecurityCheck;
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<BackendSecurityCheck>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-900/70 p-3">
+      <div className="grid gap-2 xl:grid-cols-[1.2fr_160px_120px_130px_110px_auto]">
+        <input value={check.title} onChange={(event) => onUpdate(check.id, { title: event.target.value })} className={fieldClass} />
+        <input value={check.control} onChange={(event) => onUpdate(check.id, { control: event.target.value })} className={fieldClass} />
+        <select value={check.severity} onChange={(event) => onUpdate(check.id, { severity: event.target.value as BackendSeverity })} className={fieldClass}>
+          {backendSeverities.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <BackendStatusSelect value={check.status} onChange={(status) => onUpdate(check.id, { status })} />
+        <BackendSourceSelect value={check.sourceType} onChange={(sourceType) => onUpdate(check.id, { sourceType })} />
+        <button onClick={() => onDelete(check.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete security check">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2 xl:grid-cols-[140px_1fr_1fr]">
+        <label className="inline-flex h-9 items-center gap-2 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-400">
+          <input type="checkbox" checked={check.loggingCoverage} onChange={(event) => onUpdate(check.id, { loggingCoverage: event.target.checked })} />
+          Logs covered
+        </label>
+        <BackendNodeSelect nodes={nodes} linkedNodeIds={check.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(check.id, { linkedNodeIds })} />
+        <input value={check.evidenceUrl ?? ""} onChange={(event) => onUpdate(check.id, { evidenceUrl: event.target.value || undefined })} placeholder="Evidence URL" className={fieldClass} />
+      </div>
+      <textarea value={check.notes} onChange={(event) => onUpdate(check.id, { notes: event.target.value })} placeholder="Finding, evidence, or review date" rows={2} className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+    </article>
+  );
+}
+
+function BackendDataUsageTab({
+  profiles,
+  snapshots,
+  nodes,
+  onAddProfile,
+  onUpdateProfile,
+  onDeleteProfile,
+  onAddSnapshot,
+  onUpdateSnapshot,
+  onDeleteSnapshot,
+}: {
+  profiles: BackendStorageProfile[];
+  snapshots: BackendUsageSnapshot[];
+  nodes: WarMapNode[];
+  onAddProfile: () => void;
+  onUpdateProfile: (id: string, patch: Partial<BackendStorageProfile>) => void;
+  onDeleteProfile: (id: string) => void;
+  onAddSnapshot: () => void;
+  onUpdateSnapshot: (id: string, patch: Partial<BackendUsageSnapshot>) => void;
+  onDeleteSnapshot: (id: string) => void;
+}) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      <DashboardPanel title="Data Footprint" icon={<HardDrive size={14} />} actionLabel="Profile" onAction={onAddProfile}>
+        {!profiles.length ? (
+          <EmptyState title="No storage profiles" body="Show planning estimates or live storage values once instrumentation exists." />
+        ) : (
+          <div className="space-y-2">
+            {profiles.map((profile) => (
+              <BackendStorageRow key={profile.id} profile={profile} nodes={nodes} onUpdate={onUpdateProfile} onDelete={onDeleteProfile} />
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+      <DashboardPanel title="Usage Snapshots" icon={<Table2 size={14} />} actionLabel="Snapshot" onAction={onAddSnapshot}>
+        {!snapshots.length ? (
+          <EmptyState title="Usage not instrumented" body="Show planning estimates and required instrumentation instead of pretending usage is zero." />
+        ) : (
+          <div className="space-y-2">
+            {snapshots.map((snapshot) => (
+              <BackendUsageRow key={snapshot.id} snapshot={snapshot} nodes={nodes} onUpdate={onUpdateSnapshot} onDelete={onDeleteSnapshot} />
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+    </div>
+  );
+}
+
+function BackendStorageRow({
+  profile,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  profile: BackendStorageProfile;
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<BackendStorageProfile>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-950/70 p-2">
+      <div className="grid gap-2 md:grid-cols-[1fr_140px_90px_90px_auto]">
+        <input value={profile.label} onChange={(event) => onUpdate(profile.id, { label: event.target.value })} className={fieldClass} />
+        <select value={profile.kind} onChange={(event) => onUpdate(profile.id, { kind: event.target.value as BackendStorageKind })} className={fieldClass}>
+          {backendStorageKinds.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <CostInput label="GB" value={profile.sizeGb ?? 0} onChange={(sizeGb) => onUpdate(profile.id, { sizeGb })} />
+        <CostInput label="GB/day" value={profile.dailyGrowthGb ?? 0} onChange={(dailyGrowthGb) => onUpdate(profile.id, { dailyGrowthGb })} />
+        <button onClick={() => onDelete(profile.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete storage profile">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2 md:grid-cols-[110px_1fr]">
+        <BackendSourceSelect value={profile.sourceType} onChange={(sourceType) => onUpdate(profile.id, { sourceType })} />
+        <BackendNodeSelect nodes={nodes} linkedNodeIds={profile.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(profile.id, { linkedNodeIds })} />
+      </div>
+    </article>
+  );
+}
+
+function BackendUsageRow({
+  snapshot,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  snapshot: BackendUsageSnapshot;
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<BackendUsageSnapshot>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-950/70 p-2">
+      <div className="grid gap-2 md:grid-cols-[120px_110px_90px_90px_90px_auto]">
+        <select value={snapshot.kind} onChange={(event) => onUpdate(snapshot.id, { kind: event.target.value as BackendUsageSnapshotKind })} className={fieldClass}>
+          {backendUsageSnapshotKinds.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <BackendSourceSelect value={snapshot.sourceType} onChange={(sourceType) => onUpdate(snapshot.id, { sourceType })} />
+        <CostInput label="RPM" value={snapshot.requestsPerMinute ?? 0} onChange={(requestsPerMinute) => onUpdate(snapshot.id, { requestsPerMinute })} />
+        <CostInput label="Users" value={snapshot.activeUsers ?? 0} onChange={(activeUsers) => onUpdate(snapshot.id, { activeUsers })} />
+        <CostInput label="Errors %" value={snapshot.apiErrorRate ?? 0} onChange={(apiErrorRate) => onUpdate(snapshot.id, { apiErrorRate })} />
+        <button onClick={() => onDelete(snapshot.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete usage snapshot">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2 md:grid-cols-[90px_90px_90px_1fr]">
+        <CostInput label="Jobs" value={snapshot.jobRuns ?? 0} onChange={(jobRuns) => onUpdate(snapshot.id, { jobRuns })} />
+        <CostInput label="Queue" value={snapshot.queueDepth ?? 0} onChange={(queueDepth) => onUpdate(snapshot.id, { queueDepth })} />
+        <CostInput label="P95 ms" value={snapshot.latencyP95Ms ?? 0} onChange={(latencyP95Ms) => onUpdate(snapshot.id, { latencyP95Ms })} />
+        <BackendNodeSelect nodes={nodes} linkedNodeIds={snapshot.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(snapshot.id, { linkedNodeIds })} />
+      </div>
+    </article>
+  );
+}
+
+function BackendOpsTab({
+  signals,
+  nodes,
+  capacity,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: {
+  signals: BackendReliabilitySignal[];
+  nodes: WarMapNode[];
+  capacity: { label: string; sourceType: BackendSourceType; reason: string };
+  onAdd: () => void;
+  onUpdate: (id: string, patch: Partial<BackendReliabilitySignal>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <section className="space-y-3">
+        <div className="flex justify-end">
+          <ControlButton onClick={onAdd} className="h-9 px-3 text-xs"><Plus size={13} /> Signal</ControlButton>
+        </div>
+        {!signals.length ? (
+          <EmptyState title="Ops not instrumented" body="Track health checks, releases, rollback, dependencies, backups, and incidents here." />
+        ) : (
+          <div className="space-y-2">
+            {signals.map((signal) => (
+              <BackendReliabilityRow key={signal.id} signal={signal} nodes={nodes} onUpdate={onUpdate} onDelete={onDelete} />
+            ))}
+          </div>
+        )}
+      </section>
+      <aside className="space-y-3">
+        <DashboardPanel title="Capacity Forecast" icon={<RadioTower size={14} />}>
+          <div className="rounded border border-slate-800 bg-board-950/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-slate-100">{capacity.label}</div>
+              <SourceBadge source={capacity.sourceType} />
+            </div>
+            <div className="mt-2 text-xs leading-5 text-slate-500">{capacity.reason}</div>
+          </div>
+        </DashboardPanel>
+        <DashboardPanel title="Expected Signals" icon={<HeartPulse size={14} />}>
+          <ItemList
+            empty="All signals tracked"
+            items={backendReliabilityKinds.map((kind) => ({
+              id: kind,
+              title: kind,
+              meta: signals.some((signal) => signal.kind === kind) ? "Tracked" : "Missing",
+            }))}
+          />
+        </DashboardPanel>
+      </aside>
+    </div>
+  );
+}
+
+function BackendReliabilityRow({
+  signal,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  signal: BackendReliabilitySignal;
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<BackendReliabilitySignal>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-900/70 p-3">
+      <div className="grid gap-2 xl:grid-cols-[1fr_150px_130px_110px_auto]">
+        <input value={signal.title} onChange={(event) => onUpdate(signal.id, { title: event.target.value })} className={fieldClass} />
+        <select value={signal.kind} onChange={(event) => onUpdate(signal.id, { kind: event.target.value as BackendReliabilityKind })} className={fieldClass}>
+          {backendReliabilityKinds.map((item) => <option key={item}>{item}</option>)}
+        </select>
+        <BackendStatusSelect value={signal.status} onChange={(status) => onUpdate(signal.id, { status })} />
+        <BackendSourceSelect value={signal.sourceType} onChange={(sourceType) => onUpdate(signal.id, { sourceType })} />
+        <button onClick={() => onDelete(signal.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete reliability signal">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2 md:grid-cols-[180px_1fr_1fr]">
+        <input value={signal.value} onChange={(event) => onUpdate(signal.id, { value: event.target.value })} placeholder="Value" className={fieldClass} />
+        <BackendNodeSelect nodes={nodes} linkedNodeIds={signal.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(signal.id, { linkedNodeIds })} />
+        <input value={signal.evidenceUrl ?? ""} onChange={(event) => onUpdate(signal.id, { evidenceUrl: event.target.value || undefined })} placeholder="Evidence URL" className={fieldClass} />
+      </div>
+      <textarea value={signal.notes} onChange={(event) => onUpdate(signal.id, { notes: event.target.value })} placeholder="Release context, dependency state, restore test, or incident detail" rows={2} className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+    </article>
+  );
+}
+
+function BackendSuggestionsPanel({ suggestions, onAccept }: { suggestions: BackendSuggestion[]; onAccept: (suggestion: BackendSuggestion) => void }) {
+  return (
+    <DashboardPanel title="WarMap Backend Suggestions" icon={<Wand2 size={14} />}>
+      {!suggestions.length ? (
+        <EmptyState title="No backend suggestions" body="Backend nodes will surface operational requirements here." />
+      ) : (
+        <div className="grid gap-2 md:grid-cols-2">
+          {suggestions.map((suggestion) => (
+            <article key={suggestion.id} className="rounded border border-slate-800 bg-board-950/70 p-3">
+              <div className="mb-2 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-100">{suggestion.title}</div>
+                  <div className="mt-1 text-[10px] uppercase text-slate-600">{suggestion.kind}</div>
+                </div>
+                <ControlButton onClick={() => onAccept(suggestion)} className="h-8 px-2 text-xs"><Plus size={12} /> Add</ControlButton>
+              </div>
+              <p className="text-xs leading-5 text-slate-500">{suggestion.detail}</p>
+              <SourceBadge source={suggestion.sourceType} className="mt-2" />
+            </article>
+          ))}
+        </div>
+      )}
+    </DashboardPanel>
+  );
+}
+
+function BackendMetric({
+  label,
+  value,
+  source,
+  tone,
+}: {
+  label: string;
+  value: string | number;
+  source: BackendSourceType;
+  tone: "cyan" | "green" | "amber" | "violet";
+}) {
+  return (
+    <div className={cn("rounded border p-3", backendToneClass(tone))}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[11px] uppercase opacity-70">{label}</div>
+        <SourceBadge source={source} />
+      </div>
+      <div className="mt-1 truncate text-2xl font-semibold">{value}</div>
+    </div>
+  );
+}
+
+function SmallStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded border border-slate-800 bg-board-950/70 p-2">
+      <div className="text-[10px] uppercase text-slate-600">{label}</div>
+      <div className="mt-1 truncate text-sm font-semibold text-slate-200">{value}</div>
+    </div>
+  );
+}
+
+function SourceBadge({ source, className }: { source: BackendSourceType; className?: string }) {
+  const classForSource = {
+    Manual: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
+    Inferred: "border-violet-300/20 bg-violet-300/10 text-violet-100",
+    Live: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
+  }[source];
+  return <span className={cn("inline-flex h-6 items-center rounded border px-2 text-[10px] uppercase", classForSource, className)}>{source.toLowerCase()}</span>;
+}
+
+function BackendStatusPill({ status }: { status: BackendStatus }) {
+  const className = {
+    Missing: "border-red-300/20 bg-red-300/10 text-red-100",
+    Planned: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
+    Partial: "border-amber-300/20 bg-amber-300/10 text-amber-100",
+    Implemented: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
+    Verified: "border-emerald-300/30 bg-emerald-300/15 text-emerald-50",
+    Blocked: "border-red-300/20 bg-red-300/10 text-red-100",
+  }[status];
+  return <span className={cn("rounded border px-2 py-1 text-[11px]", className)}>{status}</span>;
+}
+
+function BackendStatusSelect({ value, onChange }: { value: BackendStatus; onChange: (value: BackendStatus) => void }) {
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value as BackendStatus)} className={fieldClass}>
+      {backendStatuses.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  );
+}
+
+function BackendSourceSelect({ value, onChange }: { value: BackendSourceType; onChange: (value: BackendSourceType) => void }) {
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value as BackendSourceType)} className={fieldClass}>
+      {backendSourceTypes.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  );
+}
+
+function BackendEnvironmentSelect({ value, onChange }: { value?: BackendEnvironment; onChange: (value: BackendEnvironment) => void }) {
+  return (
+    <select value={value ?? "Production"} onChange={(event) => onChange(event.target.value as BackendEnvironment)} className={fieldClass}>
+      {backendEnvironments.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  );
+}
+
+function BackendNodeSelect({
+  nodes,
+  linkedNodeIds,
+  onChange,
+}: {
+  nodes: WarMapNode[];
+  linkedNodeIds: string[];
+  onChange: (value: string[]) => void;
+}) {
+  return (
+    <select
+      value={linkedNodeIds[0] ?? ""}
+      onChange={(event) => onChange(event.target.value ? [event.target.value] : [])}
+      className={fieldClass}
+    >
+      <option value="">No linked node</option>
+      {nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}
+    </select>
+  );
+}
+
+function backendToneClass(tone: "cyan" | "green" | "amber" | "violet") {
+  return {
+    cyan: "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
+    green: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
+    amber: "border-amber-300/20 bg-amber-300/10 text-amber-100",
+    violet: "border-violet-300/20 bg-violet-300/10 text-violet-100",
+  }[tone];
+}
+
+function backendRelevantNodes(nodes: WarMapNode[]) {
+  return nodes.filter((node) => {
+    const text = `${node.id} ${node.title} ${node.description} ${node.category}`.toLowerCase();
+    return node.id === "node_backend" || node.id.startsWith("be_") || node.targetCategory === "Backend" || text.includes("backend");
+  });
+}
+
+function isBackendComplete(item: { status: BackendStatus }) {
+  return item.status === "Implemented" || item.status === "Verified";
+}
+
+function backendReadiness(requirements: BackendHostingRequirement[]) {
+  const productionRequired = requirements.filter((requirement) => requirement.requiredForProduction);
+  if (!productionRequired.length) return { percent: 0, completed: 0, total: 0 };
+  const completed = productionRequired.filter(isBackendComplete).length;
+  return {
+    percent: Math.round((completed / productionRequired.length) * 100),
+    completed,
+    total: productionRequired.length,
+  };
+}
+
+function backendSecurityBlockers(checks: BackendSecurityCheck[]) {
+  return checks.filter(
+    (check) =>
+      (check.severity === "Critical" || check.severity === "High") &&
+      (check.status === "Missing" || check.status === "Partial" || check.status === "Blocked"),
+  );
+}
+
+function backendStorageSummary(profiles: BackendStorageProfile[]) {
+  const measured = profiles.filter((profile) => profile.sizeGb !== undefined && (profile.sourceType === "Manual" || profile.sourceType === "Live"));
+  if (!measured.length) return { label: "Not instrumented", sourceType: "Inferred" as BackendSourceType };
+  const total = measured.reduce((sum, profile) => sum + (profile.sizeGb ?? 0), 0);
+  const live = measured.some((profile) => profile.sourceType === "Live");
+  return { label: `${formatStorageGb(total)}`, sourceType: live ? "Live" as BackendSourceType : "Manual" as BackendSourceType };
+}
+
+function backendUsageSummary(snapshots: BackendUsageSnapshot[]) {
+  const latestLive = [...snapshots]
+    .filter((snapshot) => snapshot.sourceType === "Live")
+    .sort((a, b) => Date.parse(b.lastUpdatedAt) - Date.parse(a.lastUpdatedAt))[0];
+  if (latestLive) return { label: `${latestLive.requestsPerMinute ?? "Live"} rpm`, sourceType: "Live" as BackendSourceType };
+  const latestEstimate = [...snapshots]
+    .sort((a, b) => Date.parse(b.lastUpdatedAt) - Date.parse(a.lastUpdatedAt))[0];
+  if (latestEstimate) return { label: "Planning estimate", sourceType: latestEstimate.sourceType };
+  return { label: "Planning estimate", sourceType: "Inferred" as BackendSourceType };
+}
+
+function providerCostSummary(estimates: BackendProviderEstimate[]) {
+  const totalsByProvider = backendCostProviders.map((provider) => ({
+    provider,
+    ...providerTotal(estimates, provider),
+  }));
+  const recommendedRow = estimates.find((estimate) => estimate.recommended);
+  const cheapest = [...totalsByProvider].filter((item) => item.expected > 0).sort((a, b) => a.expected - b.expected)[0];
+  const selectedProvider = recommendedRow?.provider ?? cheapest?.provider;
+  const selectedTotal = selectedProvider ? providerTotal(estimates, selectedProvider) : { low: 0, expected: 0, high: 0 };
+  const live = estimates.some((estimate) => estimate.sourceType === "Live");
+  const manual = estimates.some((estimate) => estimate.sourceType === "Manual");
+  return {
+    ...selectedTotal,
+    recommendedProvider: selectedProvider,
+    recommendationReason: recommendedRow?.recommendationReason ?? (selectedProvider ? "Lowest expected planning estimate with current assumptions." : ""),
+    sourceType: live ? "Live" as BackendSourceType : manual ? "Manual" as BackendSourceType : "Inferred" as BackendSourceType,
+    expected: selectedTotal.expected,
+  };
+}
+
+function providerTotal(estimates: BackendProviderEstimate[], provider: BackendCostProvider) {
+  return estimates
+    .filter((estimate) => estimate.provider === provider)
+    .reduce(
+      (total, estimate) => ({
+        low: total.low + estimate.low,
+        expected: total.expected + estimate.expected,
+        high: total.high + estimate.high,
+      }),
+      { low: 0, expected: 0, high: 0 },
+    );
+}
+
+function securitySeverityCounts(checks: BackendSecurityCheck[]) {
+  return checks.reduce<Record<BackendSeverity, number>>(
+    (counts, check) => ({ ...counts, [check.severity]: counts[check.severity] + 1 }),
+    { Critical: 0, High: 0, Medium: 0, Low: 0 },
+  );
+}
+
+function capacityForecast(profiles: BackendStorageProfile[], snapshots: BackendUsageSnapshot[]) {
+  const liveSnapshot = snapshots.find((snapshot) => snapshot.sourceType === "Live");
+  const maxSaturation = Math.max(0, ...snapshots.map((snapshot) => snapshot.saturationPercent ?? 0));
+  const dailyGrowth = profiles.reduce((sum, profile) => sum + (profile.dailyGrowthGb ?? 0), 0);
+  const liveProfile = profiles.some((profile) => profile.sourceType === "Live");
+  if (maxSaturation >= 85 || dailyGrowth >= 5) {
+    return { label: "Upgrade soon", sourceType: liveSnapshot || liveProfile ? "Live" as BackendSourceType : "Manual" as BackendSourceType, reason: "Growth or saturation is above the v1 comfort range." };
+  }
+  if (maxSaturation >= 65 || dailyGrowth >= 1) {
+    return { label: "Watch", sourceType: liveSnapshot || liveProfile ? "Live" as BackendSourceType : "Manual" as BackendSourceType, reason: "Capacity is acceptable, but growth deserves review before launch." };
+  }
+  if (profiles.length || snapshots.length) {
+    return { label: "Safe", sourceType: liveSnapshot || liveProfile ? "Live" as BackendSourceType : "Manual" as BackendSourceType, reason: "Current estimates do not indicate an immediate scaling constraint." };
+  }
+  return { label: "Watch", sourceType: "Inferred" as BackendSourceType, reason: "No telemetry exists yet, so capacity should stay visible as a planning risk." };
+}
+
+function nodeMatchesBackendService(node: WarMapNode, service: string) {
+  const text = `${node.title} ${node.description} ${node.category}`.toLowerCase();
+  const keywords: Record<string, string[]> = {
+    API: ["api", "route", "http"],
+    Auth: ["auth", "identity", "workspace access"],
+    Jobs: ["job", "agent", "worker", "bullmq"],
+    Storage: ["storage", "database", "persistence"],
+    Queue: ["queue", "bullmq", "async"],
+    Cache: ["cache", "redis"],
+    Worker: ["worker", "agent"],
+  };
+  return (keywords[service] ?? [service.toLowerCase()]).some((keyword) => text.includes(keyword));
+}
+
+function inferBackendSuggestions(
+  nodes: WarMapNode[],
+  requirements: BackendHostingRequirement[],
+  checks: BackendSecurityCheck[],
+  signals: BackendReliabilitySignal[],
+): BackendSuggestion[] {
+  const suggestions: BackendSuggestion[] = [];
+  const hasTitle = (title: string) =>
+    requirements.some((item) => item.title === title) ||
+    checks.some((item) => item.title === title) ||
+    signals.some((item) => item.title === title);
+  const add = (suggestion: BackendSuggestion) => {
+    if (!hasTitle(suggestion.title)) suggestions.push(suggestion);
+  };
+  const findNodes = (keywords: string[]) =>
+    nodes.filter((node) => keywords.some((keyword) => `${node.title} ${node.description} ${node.category}`.toLowerCase().includes(keyword)));
+
+  const authNodes = findNodes(["auth", "identity"]);
+  if (authNodes.length) {
+    add({ id: "backend_auth_provider", kind: "hosting", title: "Auth provider and session storage", detail: "Auth node implies provider choice, session storage, and production secrets.", status: "Planned", sourceType: "Inferred", linkedNodeIds: authNodes.map((node) => node.id) });
+    add({ id: "backend_auth_audit", kind: "security", title: "Authentication failure logging", detail: "Auth needs audit events without logging tokens or sensitive personal data.", status: "Missing", sourceType: "Inferred", linkedNodeIds: authNodes.map((node) => node.id) });
+  }
+
+  const jobNodes = findNodes(["job", "agent", "worker", "async"]);
+  if (jobNodes.length) {
+    add({ id: "backend_queue", kind: "hosting", title: "Queue and worker deployment", detail: "Job layer implies queue service, retries, worker process, and dead-letter handling.", status: "Planned", sourceType: "Inferred", linkedNodeIds: jobNodes.map((node) => node.id) });
+    add({ id: "backend_worker_health", kind: "reliability", title: "Queue and worker health", detail: "Track queue depth, retry failures, and worker availability.", status: "Missing", sourceType: "Inferred", linkedNodeIds: jobNodes.map((node) => node.id) });
+  }
+
+  const validationNodes = findNodes(["validation", "contract", "zod"]);
+  if (validationNodes.length) {
+    add({ id: "backend_validation", kind: "security", title: "Request validation coverage", detail: "Validation node implies request validation, contract coverage, and validation failure logging.", status: "Partial", sourceType: "Inferred", linkedNodeIds: validationNodes.map((node) => node.id) });
+  }
+
+  const apiNodes = findNodes(["api", "route", "http"]);
+  if (apiNodes.length) {
+    add({ id: "backend_rate_limit", kind: "security", title: "Rate limiting and ingress controls", detail: "API layer needs rate limiting, ingress rules, health checks, and request metrics.", status: "Missing", sourceType: "Inferred", linkedNodeIds: apiNodes.map((node) => node.id) });
+    add({ id: "backend_health_checks", kind: "reliability", title: "Health check coverage", detail: "Expose health checks before production deployment.", status: "Missing", sourceType: "Inferred", linkedNodeIds: apiNodes.map((node) => node.id) });
+  }
+
+  const deployNodes = findNodes(["deploy", "release", "rollback", "hosting"]);
+  if (deployNodes.length || nodes.some((node) => node.id === "node_backend")) {
+    const linkedNodeIds = (deployNodes.length ? deployNodes : nodes.slice(0, 1)).map((node) => node.id);
+    add({ id: "backend_release_context", kind: "reliability", title: "Release and rollback context", detail: "Track deployed version, environment, last change time, rollback readiness, logs, and backups.", status: "Planned", sourceType: "Inferred", linkedNodeIds });
+    add({ id: "backend_backup_restore", kind: "reliability", title: "Backup freshness and restore test", detail: "Backend readiness needs backup recency and restore confidence.", status: "Missing", sourceType: "Inferred", linkedNodeIds });
+  }
+
+  return suggestions;
+}
+
+function toVirtualProviderRows(): BackendProviderEstimate[] {
+  const createdAt = nowIso();
+  return defaultBackendCostRows.map((row, index) => ({
+    id: `baseline_provider_${index}`,
+    status: "Planned",
+    sourceType: "Inferred",
+    lastUpdatedAt: createdAt,
+    linkedNodeIds: [],
+    evidenceUrl: undefined,
+    environment: "Production",
+    notes: "",
+    createdAt,
+    updatedAt: createdAt,
+    ...row,
+  }));
+}
+
+function formatStorageGb(value: number) {
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} TB`;
+  return `${value.toFixed(value >= 10 ? 0 : 1)} GB`;
+}
+
 type ApiDashboardTab = "keys" | "research" | "costs" | "signals";
 
 const apiTabs: Array<{ id: ApiDashboardTab; label: string; icon: ReactNode }> = [
-  { id: "keys", label: "API Keys", icon: <KeyRound size={14} /> },
+  { id: "keys", label: "Integrations", icon: <KeyRound size={14} /> },
   { id: "research", label: "Research", icon: <FileSearch size={14} /> },
-  { id: "costs", label: "Costs", icon: <DollarSign size={14} /> },
-  { id: "signals", label: "WarMap Signals", icon: <Wand2 size={14} /> },
+  { id: "costs", label: "Cost Planning", icon: <DollarSign size={14} /> },
+  { id: "signals", label: "Signals", icon: <Wand2 size={14} /> },
 ];
 
 const emptyCost = { low: 0, expected: 0, high: 0 };
@@ -192,6 +1442,9 @@ function ApiIntegrationsDashboard({ notes, nodes }: { notes: Note[]; nodes: WarM
   const activeWarMapViewId = useWarRoomStore((state) => state.activeWarMapViewId);
   const apiRequirements = useWarRoomStore((state) => state.apiRequirements);
   const apiResearchItems = useWarRoomStore((state) => state.apiResearchItems);
+  const roles = useWarRoomStore((state) => state.roles);
+  const tasks = useWarRoomStore((state) => state.tasks);
+  const decisions = useWarRoomStore((state) => state.decisions);
   const addApiRequirement = useWarRoomStore((state) => state.addApiRequirement);
   const updateApiRequirement = useWarRoomStore((state) => state.updateApiRequirement);
   const deleteApiRequirement = useWarRoomStore((state) => state.deleteApiRequirement);
@@ -211,15 +1464,17 @@ function ApiIntegrationsDashboard({ notes, nodes }: { notes: Note[]; nodes: WarM
     [apiRequirements, notes, visibleNodes],
   );
   const totals = useMemo(() => costTotals(apiRequirements), [apiRequirements]);
-  const configuredCount = apiRequirements.filter((item) => item.status === "Configured").length;
-  const blockedCount = apiRequirements.filter((item) => item.status === "Blocked").length;
+  const metrics = useMemo(() => integrationMetrics(apiRequirements), [apiRequirements]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
-      <section className="mb-3 grid grid-cols-4 gap-3 max-xl:grid-cols-2 max-sm:grid-cols-1">
-        <ApiMetric label="Tracked APIs" value={apiRequirements.length} tone="cyan" />
-        <ApiMetric label="Configured" value={configuredCount} tone="green" />
-        <ApiMetric label="Blocked" value={blockedCount} tone="amber" />
+      <section className="mb-3 grid grid-cols-7 gap-3 max-2xl:grid-cols-4 max-xl:grid-cols-2 max-sm:grid-cols-1">
+        <ApiMetric label="Integrations" value={apiRequirements.length} tone="cyan" />
+        <ApiMetric label="Prod ready" value={metrics.productionReady} tone="green" />
+        <ApiMetric label="Missing secret" value={metrics.missingSecrets} tone="amber" />
+        <ApiMetric label="Unresearched" value={metrics.unresearched} tone="violet" />
+        <ApiMetric label="Unowned" value={metrics.unowned} tone="amber" />
+        <ApiMetric label="Blocked" value={metrics.blocked} tone="amber" />
         <ApiMetric label="Expected / mo" value={formatCurrency(totals.expected)} tone="violet" />
       </section>
 
@@ -242,7 +1497,7 @@ function ApiIntegrationsDashboard({ notes, nodes }: { notes: Note[]; nodes: WarM
           ))}
         </div>
         <ControlButton onClick={() => setShowApiForm((open) => !open)}>
-          <Plus size={14} /> API
+          <Plus size={14} /> Integration
         </ControlButton>
       </div>
 
@@ -261,6 +1516,9 @@ function ApiIntegrationsDashboard({ notes, nodes }: { notes: Note[]; nodes: WarM
         <ApiKeysTab
           requirements={apiRequirements}
           nodes={nodes}
+          roles={roles}
+          tasks={tasks}
+          decisions={decisions}
           onUpdate={updateApiRequirement}
           onDelete={deleteApiRequirement}
           onLinkNode={linkApiRequirementToNode}
@@ -355,6 +1613,9 @@ function ApiRequirementForm({
 function ApiKeysTab({
   requirements,
   nodes,
+  roles,
+  tasks,
+  decisions,
   onUpdate,
   onDelete,
   onLinkNode,
@@ -362,35 +1623,173 @@ function ApiKeysTab({
 }: {
   requirements: ApiRequirement[];
   nodes: WarMapNode[];
+  roles: Array<{ id: string; name: string }>;
+  tasks: Task[];
+  decisions: Decision[];
   onUpdate: (id: string, patch: Partial<ApiRequirement>) => void;
   onDelete: (id: string) => void;
   onLinkNode: (apiId: string, nodeId: string) => void;
   onUnlinkNode: (apiId: string, nodeId: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ApiRequirementStatus | "All">("All");
+  const [environmentFilter, setEnvironmentFilter] = useState<ApiEnvironmentName | "All">("All");
+  const [ownerFilter, setOwnerFilter] = useState("All");
+  const [healthFilter, setHealthFilter] = useState<ApiHealthStatus | "All">("All");
+  const [researchFilter, setResearchFilter] = useState<"All" | "Researched" | "Unresearched" | "Stale">("All");
+  const [issueFilter, setIssueFilter] = useState<"All" | "Missing secret" | "Blocked" | "Unlinked work">("All");
+  const [selectedId, setSelectedId] = useState<string | undefined>(requirements[0]?.id);
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const decisionsById = new Map(decisions.map((decision) => [decision.id, decision]));
+
+  const filteredRequirements = requirements.filter((requirement) => {
+    const text = `${requirement.name} ${requirement.purpose} ${requirement.category} ${requirement.keyName}`.toLowerCase();
+    const matchesQuery = !query.trim() || text.includes(query.trim().toLowerCase());
+    const matchesStatus = statusFilter === "All" || requirement.status === statusFilter;
+    const matchesEnvironment =
+      environmentFilter === "All" ||
+      requirement.environments.some((environment) => environment.environment === environmentFilter && environment.configStatus !== "Not needed");
+    const matchesOwner =
+      ownerFilter === "All" ||
+      (ownerFilter === "Unowned" ? !requirement.ownerRoleId : requirement.ownerRoleId === ownerFilter);
+    const matchesHealth =
+      healthFilter === "All" ||
+      requirement.operationalStatus === healthFilter ||
+      requirement.environments.some((environment) => environment.healthStatus === healthFilter);
+    const matchesResearch =
+      researchFilter === "All" ||
+      (researchFilter === "Researched" && Boolean(requirement.researchedAt)) ||
+      (researchFilter === "Unresearched" && !requirement.researchedAt) ||
+      (researchFilter === "Stale" && isStale(requirement.researchedAt));
+    const matchesIssue =
+      issueFilter === "All" ||
+      (issueFilter === "Missing secret" && hasMissingSecret(requirement)) ||
+      (issueFilter === "Blocked" && requirement.status === "Blocked") ||
+      (issueFilter === "Unlinked work" && requirement.linkedNodeIds.length + requirement.linkedTaskIds.length + requirement.linkedDecisionIds.length === 0);
+    return matchesQuery && matchesStatus && matchesEnvironment && matchesOwner && matchesHealth && matchesResearch && matchesIssue;
+  });
+  const selectedRequirement =
+    filteredRequirements.find((requirement) => requirement.id === selectedId) ??
+    filteredRequirements[0] ??
+    requirements[0];
+
   if (!requirements.length) {
-    return <EmptyState title="No API keys tracked" body="Add one manually or accept a WarMap signal." />;
+    return <EmptyState title="No integrations tracked" body="Add a service manually or accept a signal." />;
   }
 
   return (
-    <div className="grid gap-3 2xl:grid-cols-2">
-      {requirements.map((requirement) => (
-        <ApiRequirementCard
-          key={requirement.id}
-          requirement={requirement}
+    <div className="grid gap-3 2xl:grid-cols-[minmax(0,1fr)_420px]">
+      <section className="min-w-0 space-y-3">
+        <div className="grid gap-2 rounded border border-slate-800 bg-board-900/70 p-3 xl:grid-cols-[1.3fr_repeat(6,minmax(120px,1fr))]">
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search services, keys, categories" className={fieldClass} />
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ApiRequirementStatus | "All")} className={fieldClass}>
+            <option>All</option>
+            {apiRequirementStatuses.map((status) => <option key={status}>{status}</option>)}
+          </select>
+          <select value={environmentFilter} onChange={(event) => setEnvironmentFilter(event.target.value as ApiEnvironmentName | "All")} className={fieldClass}>
+            <option>All</option>
+            {apiEnvironmentNames.map((environment) => <option key={environment}>{environment}</option>)}
+          </select>
+          <select value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)} className={fieldClass}>
+            <option>All</option>
+            <option>Unowned</option>
+            {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+          </select>
+          <select value={healthFilter} onChange={(event) => setHealthFilter(event.target.value as ApiHealthStatus | "All")} className={fieldClass}>
+            <option>All</option>
+            {apiHealthStatuses.map((health) => <option key={health}>{health}</option>)}
+          </select>
+          <select value={researchFilter} onChange={(event) => setResearchFilter(event.target.value as typeof researchFilter)} className={fieldClass}>
+            <option>All</option>
+            <option>Researched</option>
+            <option>Unresearched</option>
+            <option>Stale</option>
+          </select>
+          <select value={issueFilter} onChange={(event) => setIssueFilter(event.target.value as typeof issueFilter)} className={fieldClass}>
+            <option>All</option>
+            <option>Missing secret</option>
+            <option>Blocked</option>
+            <option>Unlinked work</option>
+          </select>
+        </div>
+
+        <div className="overflow-hidden rounded border border-slate-800 bg-board-900/70">
+          <div className="grid grid-cols-[1.4fr_0.75fr_1fr_0.9fr_0.8fr_0.8fr_0.7fr] gap-2 border-b border-slate-800 px-3 py-2 text-[10px] uppercase text-slate-600 max-xl:hidden">
+            <span>Service</span>
+            <span>Owner</span>
+            <span>Environments</span>
+            <span>Prod readiness</span>
+            <span>Health</span>
+            <span>Spend</span>
+            <span>Work</span>
+          </div>
+          {filteredRequirements.length ? filteredRequirements.map((requirement) => {
+            const owner = roles.find((role) => role.id === requirement.ownerRoleId);
+            const production = requirement.environments.find((environment) => environment.environment === "Production");
+            const linkedWork = requirement.linkedNodeIds.length + requirement.linkedTaskIds.length + requirement.linkedDecisionIds.length;
+            return (
+              <button
+                key={requirement.id}
+                onClick={() => setSelectedId(requirement.id)}
+                className={cn(
+                  "grid w-full grid-cols-[1.4fr_0.75fr_1fr_0.9fr_0.8fr_0.8fr_0.7fr] gap-2 border-b border-slate-800 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-board-800/60 max-xl:grid-cols-1",
+                  selectedRequirement?.id === requirement.id && "bg-cyan-400/5",
+                )}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-slate-100">{requirement.name}</span>
+                  <span className="block truncate text-[11px] text-slate-500">{requirement.category} / {requirement.keyName || "No env key"}</span>
+                </span>
+                <span className="text-slate-400">{owner?.name ?? "Unowned"}</span>
+                <span className="flex flex-wrap gap-1">
+                  {requirement.environments.map((environment) => (
+                    <span key={environment.environment} className={cn("rounded border px-1.5 py-0.5 text-[10px]", environment.configStatus === "Configured" ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-100" : environment.configStatus === "Blocked" ? "border-red-300/20 bg-red-300/10 text-red-100" : "border-slate-700 bg-board-950 text-slate-400")}>
+                      {environment.environment.slice(0, 4)}
+                    </span>
+                  ))}
+                </span>
+                <span className={cn("text-slate-400", isProductionReady(requirement) && "text-emerald-200")}>
+                  {isProductionReady(requirement) ? "Ready" : production?.configStatus ?? "Needed"}
+                </span>
+                <span className={healthTextClass(requirement.operationalStatus)}>{requirement.operationalStatus}</span>
+                <span className="text-slate-300">{formatCurrency(integrationExpectedCost(requirement))}</span>
+                <span className={linkedWork ? "text-slate-300" : "text-amber-200"}>{linkedWork || "None"}</span>
+              </button>
+            );
+          }) : <div className="p-4 text-xs text-slate-600">No integrations match the current filters.</div>}
+        </div>
+      </section>
+
+      {selectedRequirement && (
+        <IntegrationDetailPanel
+          requirement={selectedRequirement}
           nodes={nodes}
+          nodesById={nodesById}
+          roles={roles}
+          tasks={tasks}
+          tasksById={tasksById}
+          decisions={decisions}
+          decisionsById={decisionsById}
           onUpdate={onUpdate}
           onDelete={onDelete}
           onLinkNode={onLinkNode}
           onUnlinkNode={onUnlinkNode}
         />
-      ))}
+      )}
     </div>
   );
 }
 
-function ApiRequirementCard({
+function IntegrationDetailPanel({
   requirement,
   nodes,
+  nodesById,
+  roles,
+  tasks,
+  tasksById,
+  decisions,
+  decisionsById,
   onUpdate,
   onDelete,
   onLinkNode,
@@ -398,100 +1797,168 @@ function ApiRequirementCard({
 }: {
   requirement: ApiRequirement;
   nodes: WarMapNode[];
+  nodesById: Map<string, WarMapNode>;
+  roles: Array<{ id: string; name: string }>;
+  tasks: Task[];
+  tasksById: Map<string, Task>;
+  decisions: Decision[];
+  decisionsById: Map<string, Decision>;
   onUpdate: (id: string, patch: Partial<ApiRequirement>) => void;
   onDelete: (id: string) => void;
   onLinkNode: (apiId: string, nodeId: string) => void;
   onUnlinkNode: (apiId: string, nodeId: string) => void;
 }) {
-  const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const linkedNodes = requirement.linkedNodeIds
     .map((nodeId) => nodesById.get(nodeId))
     .filter((node): node is WarMapNode => Boolean(node));
-  const missingLinkedNodeIds = requirement.linkedNodeIds.filter((nodeId) => !nodesById.has(nodeId));
   const candidateNodes = nodes.filter((node) => !requirement.linkedNodeIds.includes(node.id));
+  const linkedTasks = requirement.linkedTaskIds
+    .map((taskId) => tasksById.get(taskId))
+    .filter((task): task is Task => Boolean(task));
+  const linkedDecisions = requirement.linkedDecisionIds
+    .map((decisionId) => decisionsById.get(decisionId))
+    .filter((decision): decision is Decision => Boolean(decision));
+
+  function updateEnvironment(environmentName: ApiEnvironmentName, patch: Partial<ApiRequirement["environments"][number]>) {
+    onUpdate(requirement.id, {
+      environments: requirement.environments.map((environment) =>
+        environment.environment === environmentName ? { ...environment, ...patch } : environment,
+      ),
+    });
+  }
 
   return (
-    <article className="rounded border border-slate-800 bg-board-900/70 p-3">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+    <aside className="min-w-0 space-y-3 rounded border border-slate-800 bg-board-900/70 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
           <input value={requirement.name} onChange={(event) => onUpdate(requirement.id, { name: event.target.value })} className="w-full bg-transparent text-base font-semibold text-slate-100 outline-none" />
           <div className="mt-1 flex flex-wrap gap-1">
             <StatusPill status={requirement.status} />
-            <span className="rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-400">{requirement.priority}</span>
-            <span className="inline-flex items-center gap-1 rounded border border-violet-300/20 bg-violet-300/10 px-2 py-1 text-[11px] text-violet-100"><Bot size={11} /> {requirement.confidence}%</span>
+            <span className={cn("rounded border px-2 py-1 text-[11px]", healthBadgeClass(requirement.operationalStatus))}>{requirement.operationalStatus}</span>
+            {hasMissingSecret(requirement) && <span className="rounded border border-amber-300/20 bg-amber-300/10 px-2 py-1 text-[11px] text-amber-100">Missing secret</span>}
           </div>
         </div>
-        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete API requirement">
+        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete integration">
           <Trash2 size={14} />
         </button>
       </div>
 
-      <textarea value={requirement.purpose} onChange={(event) => onUpdate(requirement.id, { purpose: event.target.value })} rows={2} placeholder="Purpose" className={cn(fieldClass, "mb-2 h-auto resize-none py-2")} />
-      <div className="grid gap-2 md:grid-cols-3">
-        <input value={requirement.category} onChange={(event) => onUpdate(requirement.id, { category: event.target.value })} className={fieldClass} />
-        <input value={requirement.keyName} onChange={(event) => onUpdate(requirement.id, { keyName: event.target.value })} placeholder="ENV key" className={fieldClass} />
-        <select value={requirement.status} onChange={(event) => onUpdate(requirement.id, { status: event.target.value as ApiRequirementStatus })} className={fieldClass}>
-          {apiRequirementStatuses.map((item) => <option key={item}>{item}</option>)}
-        </select>
+      <textarea value={requirement.purpose} onChange={(event) => onUpdate(requirement.id, { purpose: event.target.value })} rows={3} placeholder="Purpose" className={cn(fieldClass, "h-auto resize-none py-2")} />
+
+      <div className="grid gap-2 md:grid-cols-2">
+        <input value={requirement.category} onChange={(event) => onUpdate(requirement.id, { category: event.target.value })} placeholder="Category" className={fieldClass} />
+        <input value={requirement.keyName} onChange={(event) => onUpdate(requirement.id, { keyName: event.target.value })} placeholder="Default env key" className={fieldClass} />
         <select value={requirement.authType} onChange={(event) => onUpdate(requirement.id, { authType: event.target.value as ApiAuthType })} className={fieldClass}>
           {apiAuthTypes.map((item) => <option key={item}>{item}</option>)}
         </select>
-        <select value={requirement.priority} onChange={(event) => onUpdate(requirement.id, { priority: event.target.value as Priority })} className={fieldClass}>
-          {priorities.map((item) => <option key={item}>{item}</option>)}
+        <select value={requirement.status} onChange={(event) => onUpdate(requirement.id, { status: event.target.value as ApiRequirementStatus })} className={fieldClass}>
+          {apiRequirementStatuses.map((item) => <option key={item}>{item}</option>)}
         </select>
         <select value={requirement.sourceType} onChange={(event) => onUpdate(requirement.id, { sourceType: event.target.value as ApiSourceType })} className={fieldClass}>
           {apiSourceTypes.map((item) => <option key={item}>{item}</option>)}
         </select>
-      </div>
-
-      <div className="mt-2 grid gap-2 md:grid-cols-[1fr_110px_110px_110px]">
-        <input value={requirement.billingModel} onChange={(event) => onUpdate(requirement.id, { billingModel: event.target.value })} className={fieldClass} />
-        <CostInput label="Low" value={requirement.estimatedMonthlyCost.low} onChange={(low) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, low } })} />
-        <CostInput label="Expected" value={requirement.estimatedMonthlyCost.expected} onChange={(expected) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, expected } })} />
-        <CostInput label="High" value={requirement.estimatedMonthlyCost.high} onChange={(high) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, high } })} />
-      </div>
-
-      <textarea value={requirement.notes} onChange={(event) => onUpdate(requirement.id, { notes: event.target.value })} rows={2} placeholder="Notes" className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
-
-      <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_170px_auto_auto]">
-        <input
-          value={requirement.citationUrl ?? ""}
-          onChange={(event) => onUpdate(requirement.id, { citationUrl: event.target.value || undefined })}
-          placeholder="Citation URL"
-          className={fieldClass}
-        />
-        <div className="rounded border border-slate-800 bg-board-950 px-2 py-1">
-          <div className="text-[10px] uppercase text-slate-600">Researched</div>
-          <div className="truncate text-xs text-slate-300">{requirement.researchedAt ? formatDate(requirement.researchedAt) : "Not stamped"}</div>
-        </div>
-        <ControlButton type="button" variant="ghost" onClick={() => onUpdate(requirement.id, { researchedAt: nowIso() })} className="h-9 px-3 text-xs">
-          <Clock3 size={13} /> Stamp
-        </ControlButton>
-        <ControlButton type="button" variant="ghost" onClick={() => onUpdate(requirement.id, { researchedAt: undefined })} className="h-9 px-3 text-xs" title="Clear research timestamp">
-          <X size={13} />
-        </ControlButton>
-      </div>
-
-      <div className="mt-3 rounded border border-slate-800 bg-board-950/60 p-2">
-        <div className="mb-2 flex items-center gap-2 text-[11px] uppercase text-slate-500"><Link2 size={12} /> Linked nodes</div>
-        <select value="" onChange={(event) => event.target.value && onLinkNode(requirement.id, event.target.value)} className={fieldClass}>
-          <option value="">Link node</option>
-          {candidateNodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}
+        <select value={requirement.ownerRoleId} onChange={(event) => onUpdate(requirement.id, { ownerRoleId: event.target.value })} className={fieldClass}>
+          <option value="">Unowned</option>
+          {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
         </select>
-        <div className="mt-2 flex flex-wrap gap-1">
-          {linkedNodes.length || missingLinkedNodeIds.length ? linkedNodes.map((node) => (
-            <button key={node.id} onClick={() => onUnlinkNode(requirement.id, node.id)} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-900 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">
-              {node.title} <X size={11} />
-            </button>
-          )) : <span className="text-[11px] text-slate-600">No linked nodes</span>}
-          {missingLinkedNodeIds.map((nodeId) => (
-            <button key={nodeId} onClick={() => onUnlinkNode(requirement.id, nodeId)} className="inline-flex items-center gap-1 rounded border border-amber-300/20 bg-amber-300/10 px-2 py-1 text-[11px] text-amber-100 hover:border-red-400/30">
-              Missing node <X size={11} />
-            </button>
+        <select value={requirement.operationalStatus} onChange={(event) => onUpdate(requirement.id, { operationalStatus: event.target.value as ApiHealthStatus })} className={fieldClass}>
+          {apiHealthStatuses.map((health) => <option key={health}>{health}</option>)}
+        </select>
+        <select value={requirement.webhookStatus} onChange={(event) => onUpdate(requirement.id, { webhookStatus: event.target.value as ApiRequirement["webhookStatus"] })} className={fieldClass}>
+          {apiWebhookStatuses.map((status) => <option key={status}>{status}</option>)}
+        </select>
+      </div>
+
+      <DashboardPanel title="Environments" icon={<Server size={14} />}>
+        <div className="space-y-2">
+          {requirement.environments.map((environment) => (
+            <div key={environment.environment} className="grid gap-2 rounded border border-slate-800 bg-board-950/70 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <input type="checkbox" checked={environment.enabled} onChange={(event) => updateEnvironment(environment.environment, { enabled: event.target.checked })} />
+                  {environment.environment}
+                </label>
+                <ControlButton type="button" variant="ghost" onClick={() => updateEnvironment(environment.environment, { lastVerifiedAt: nowIso() })} className="h-7 px-2 text-[11px]">
+                  <Clock3 size={12} /> Verify
+                </ControlButton>
+              </div>
+              <div className="grid gap-2 md:grid-cols-2">
+                <select value={environment.configStatus} onChange={(event) => updateEnvironment(environment.environment, { configStatus: event.target.value as ApiRequirement["environments"][number]["configStatus"] })} className={fieldClass}>
+                  {apiEnvironmentConfigStatuses.map((status) => <option key={status}>{status}</option>)}
+                </select>
+                <select value={environment.secretStatus} onChange={(event) => updateEnvironment(environment.environment, { secretStatus: event.target.value as ApiRequirement["environments"][number]["secretStatus"] })} className={fieldClass}>
+                  {apiSecretStatuses.map((status) => <option key={status}>{status}</option>)}
+                </select>
+                <select value={environment.healthStatus} onChange={(event) => updateEnvironment(environment.environment, { healthStatus: event.target.value as ApiHealthStatus })} className={fieldClass}>
+                  {apiHealthStatuses.map((status) => <option key={status}>{status}</option>)}
+                </select>
+                <input value={environment.secretName} onChange={(event) => updateEnvironment(environment.environment, { secretName: event.target.value })} placeholder="Secret/env var" className={fieldClass} />
+                <input value={environment.quotaStatus} onChange={(event) => updateEnvironment(environment.environment, { quotaStatus: event.target.value })} placeholder="Quota/rate limit" className={fieldClass} />
+                <CostInput label="Expected / mo" value={environment.expectedMonthlyCost} onChange={(expectedMonthlyCost) => updateEnvironment(environment.environment, { expectedMonthlyCost })} />
+              </div>
+              <textarea value={environment.notes} onChange={(event) => updateEnvironment(environment.environment, { notes: event.target.value })} rows={2} placeholder="Verification notes" className={cn(fieldClass, "h-auto resize-none py-2")} />
+              <div className={cn("text-[11px]", isStale(environment.lastVerifiedAt) ? "text-amber-200" : "text-slate-500")}>
+                Last verified: {environment.lastVerifiedAt ? formatDate(environment.lastVerifiedAt) : "Never"}
+              </div>
+            </div>
           ))}
         </div>
-      </div>
-    </article>
+      </DashboardPanel>
+
+      <DashboardPanel title="Ownership & Review" icon={<ClipboardCheck size={14} />}>
+        <div className="grid gap-2 md:grid-cols-2">
+          <select value={requirement.reviewCadence} onChange={(event) => onUpdate(requirement.id, { reviewCadence: event.target.value as ApiRequirement["reviewCadence"] })} className={fieldClass}>
+            {apiReviewCadences.map((cadence) => <option key={cadence}>{cadence}</option>)}
+          </select>
+          <input type="date" value={requirement.nextReviewAt ?? ""} onChange={(event) => onUpdate(requirement.id, { nextReviewAt: event.target.value || undefined })} className={fieldClass} />
+          <select value={requirement.approvedDecisionId ?? ""} onChange={(event) => onUpdate(requirement.id, { approvedDecisionId: event.target.value || undefined })} className={fieldClass}>
+            <option value="">No approval decision</option>
+            {decisions.map((decision) => <option key={decision.id} value={decision.id}>{decision.title}</option>)}
+          </select>
+          <input type="date" value={requirement.contractRenewalDate ?? ""} onChange={(event) => onUpdate(requirement.id, { contractRenewalDate: event.target.value || undefined })} className={fieldClass} />
+        </div>
+        <textarea value={requirement.quotaNotes} onChange={(event) => onUpdate(requirement.id, { quotaNotes: event.target.value })} rows={2} placeholder="Quota, rate-limit, support, or contract notes" className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+      </DashboardPanel>
+
+      <DashboardPanel title="Linked Work" icon={<Link2 size={14} />}>
+        <div className="grid gap-2">
+          <select value="" onChange={(event) => event.target.value && onLinkNode(requirement.id, event.target.value)} className={fieldClass}>
+            <option value="">Link node</option>
+            {candidateNodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}
+          </select>
+          <select value="" onChange={(event) => event.target.value && onUpdate(requirement.id, { linkedTaskIds: Array.from(new Set([...requirement.linkedTaskIds, event.target.value])) })} className={fieldClass}>
+            <option value="">Link task</option>
+            {tasks.filter((task) => !requirement.linkedTaskIds.includes(task.id)).map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+          </select>
+          <select value="" onChange={(event) => event.target.value && onUpdate(requirement.id, { linkedDecisionIds: Array.from(new Set([...requirement.linkedDecisionIds, event.target.value])) })} className={fieldClass}>
+            <option value="">Link decision</option>
+            {decisions.filter((decision) => !requirement.linkedDecisionIds.includes(decision.id)).map((decision) => <option key={decision.id} value={decision.id}>{decision.title}</option>)}
+          </select>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1">
+          {linkedNodes.map((node) => (
+            <button key={node.id} onClick={() => onUnlinkNode(requirement.id, node.id)} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{node.title} <X size={11} /></button>
+          ))}
+          {linkedTasks.map((task) => (
+            <button key={task.id} onClick={() => onUpdate(requirement.id, { linkedTaskIds: requirement.linkedTaskIds.filter((taskId) => taskId !== task.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{task.title} <X size={11} /></button>
+          ))}
+          {linkedDecisions.map((decision) => (
+            <button key={decision.id} onClick={() => onUpdate(requirement.id, { linkedDecisionIds: requirement.linkedDecisionIds.filter((decisionId) => decisionId !== decision.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{decision.title} <X size={11} /></button>
+          ))}
+          {!linkedNodes.length && !linkedTasks.length && !linkedDecisions.length && <span className="text-[11px] text-slate-600">No linked work</span>}
+        </div>
+      </DashboardPanel>
+
+      <DashboardPanel title="Research Stamp" icon={<FileSearch size={14} />}>
+        <div className={cn("text-xs", isStale(requirement.researchedAt) ? "text-amber-200" : "text-slate-400")}>
+          {requirement.researchedAt ? `Researched ${formatDate(requirement.researchedAt)}` : "No research stamp"}
+        </div>
+        <div className="mt-2 flex gap-2">
+          <ControlButton type="button" variant="ghost" onClick={() => onUpdate(requirement.id, { researchedAt: nowIso() })} className="h-8 px-2 text-xs"><Clock3 size={13} /> Stamp</ControlButton>
+          <ControlButton type="button" variant="ghost" onClick={() => onUpdate(requirement.id, { researchedAt: undefined })} className="h-8 px-2 text-xs"><X size={13} /></ControlButton>
+        </div>
+      </DashboardPanel>
+    </aside>
   );
 }
 
@@ -517,13 +1984,20 @@ function ApiResearchTab({
     ...ideaNotes.slice(0, 3).map((note) => note.body || note.title),
     ...nodes.slice(0, 6).map((node) => `${node.title}: ${node.description}`),
   ].filter(Boolean);
+  const providerComparisons = requirements.flatMap((requirement) =>
+    requirement.providerComparisons.map((provider) => ({
+      ...provider,
+      integrationName: requirement.name,
+      integrationId: requirement.id,
+    })),
+  );
 
   return (
     <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-semibold text-slate-100">Agent Research</div>
-          <ControlButton onClick={() => onAdd({ title: "API research finding" })} className="h-9 px-3 text-xs"><Plus size={13} /> Finding</ControlButton>
+          <div className="text-sm font-semibold text-slate-100">Integration Research</div>
+          <ControlButton onClick={() => onAdd({ title: "Integration research finding" })} className="h-9 px-3 text-xs"><Plus size={13} /> Finding</ControlButton>
         </div>
         {researchItems.length ? researchItems.map((item) => {
           const relatedApis = requirements.filter((api) => item.relatedApiIds.includes(api.id));
@@ -539,13 +2013,26 @@ function ApiResearchTab({
               </div>
               <textarea value={item.summary} onChange={(event) => onUpdate(item.id, { summary: event.target.value })} rows={4} placeholder="Finding summary" className={cn(fieldClass, "h-auto resize-none py-2")} />
               <div className="mt-2 grid gap-2 md:grid-cols-3">
+                <input value={item.providerName} onChange={(event) => onUpdate(item.id, { providerName: event.target.value })} placeholder="Provider" className={fieldClass} />
                 <input value={item.source} onChange={(event) => onUpdate(item.id, { source: event.target.value })} placeholder="Source" className={fieldClass} />
                 <input value={item.citationUrl ?? ""} onChange={(event) => onUpdate(item.id, { citationUrl: event.target.value || undefined })} placeholder="Citation URL" className={fieldClass} />
+              </div>
+              <div className="mt-2 grid gap-2 md:grid-cols-3">
                 <CostInput label="Confidence" value={item.confidence} onChange={(confidence) => onUpdate(item.id, { confidence: Math.min(100, confidence) })} />
+                <input value={item.finalRecommendation} onChange={(event) => onUpdate(item.id, { finalRecommendation: event.target.value })} placeholder="Recommendation" className={fieldClass} />
+                <input value={item.complianceFit} onChange={(event) => onUpdate(item.id, { complianceFit: event.target.value })} placeholder="Compliance fit" className={fieldClass} />
               </div>
               <textarea value={item.basedOn} onChange={(event) => onUpdate(item.id, { basedOn: event.target.value })} rows={2} placeholder="Based on" className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+              <div className="mt-2 grid gap-2 md:grid-cols-2">
+                <textarea value={item.pros} onChange={(event) => onUpdate(item.id, { pros: event.target.value })} rows={3} placeholder="Pros" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={item.cons} onChange={(event) => onUpdate(item.id, { cons: event.target.value })} rows={3} placeholder="Cons" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={item.risks} onChange={(event) => onUpdate(item.id, { risks: event.target.value })} rows={3} placeholder="Risk flags" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={item.contractConstraints} onChange={(event) => onUpdate(item.id, { contractConstraints: event.target.value })} rows={3} placeholder="Contract constraints" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={item.slaNotes} onChange={(event) => onUpdate(item.id, { slaNotes: event.target.value })} rows={3} placeholder="SLA notes" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={item.recommendationRationale} onChange={(event) => onUpdate(item.id, { recommendationRationale: event.target.value })} rows={3} placeholder="Recommendation rationale" className={cn(fieldClass, "h-auto resize-none py-2")} />
+              </div>
               <select value="" onChange={(event) => event.target.value && onUpdate(item.id, { relatedApiIds: Array.from(new Set([...item.relatedApiIds, event.target.value])) })} className={cn(fieldClass, "mt-2")}>
-                <option value="">Link API</option>
+                <option value="">Link integration</option>
                 {requirements.filter((api) => !item.relatedApiIds.includes(api.id)).map((api) => <option key={api.id} value={api.id}>{api.name}</option>)}
               </select>
               {(relatedApis.length > 0 || missingRelatedApiIds.length > 0) && (
@@ -577,6 +2064,19 @@ function ApiResearchTab({
             }))}
           />
         </DashboardPanel>
+        <DashboardPanel title="Provider Comparisons" icon={<Table2 size={14} />}>
+          <ItemList
+            empty="No provider comparisons yet"
+            items={providerComparisons
+              .filter((provider) => provider.providerName.trim())
+              .slice(0, 8)
+              .map((provider) => ({
+                id: `${provider.integrationId}-${provider.id}`,
+                title: `${provider.providerName} for ${provider.integrationName}`,
+                meta: `${provider.recommended ? "Recommended / " : ""}${formatCurrency(provider.expected)} expected`,
+              }))}
+          />
+        </DashboardPanel>
         <DashboardPanel title="Open Questions" icon={<Search size={14} />}>
           <ItemList
             empty="No questions yet"
@@ -603,13 +2103,53 @@ function ApiCostsTab({
   onUpdate: (id: string, patch: Partial<ApiRequirement>) => void;
 }) {
   const totals = costTotals(requirements);
-  const byCategory = Array.from(
+  const byProvider = Array.from(
     requirements.reduce((map, requirement) => {
-      const current = map.get(requirement.category) ?? 0;
-      map.set(requirement.category, current + requirement.estimatedMonthlyCost.expected);
+      for (const provider of requirement.providerComparisons) {
+        const key = provider.providerName || requirement.name;
+        const current = map.get(key) ?? 0;
+        map.set(key, current + provider.expected);
+      }
       return map;
     }, new Map<string, number>()),
   ).sort((a, b) => b[1] - a[1]);
+  const byEnvironment = apiEnvironmentNames.map((environmentName) => ({
+    environmentName,
+    total: requirements.reduce((sum, requirement) => {
+      const environment = requirement.environments.find((item) => item.environment === environmentName);
+      return sum + (environment?.expectedMonthlyCost ?? 0);
+    }, 0),
+  }));
+
+  function updateProvider(requirement: ApiRequirement, providerId: string, patch: Partial<ApiProviderComparison>) {
+    onUpdate(requirement.id, {
+      providerComparisons: requirement.providerComparisons.map((provider) =>
+        provider.id === providerId ? { ...provider, ...patch } : provider,
+      ),
+    });
+  }
+
+  function addProvider(requirement: ApiRequirement) {
+    onUpdate(requirement.id, {
+      providerComparisons: [
+        ...requirement.providerComparisons,
+        {
+          id: `api_provider_${Date.now()}`,
+          providerName: "New provider",
+          billingModel: requirement.billingModel,
+          freeTier: "",
+          usageAssumptions: "",
+          supportPlan: "",
+          egressNotes: "",
+          low: 0,
+          expected: 0,
+          high: 0,
+          recommended: false,
+          recommendationReason: "",
+        },
+      ],
+    });
+  }
 
   return (
     <div className="space-y-3">
@@ -619,30 +2159,67 @@ function ApiCostsTab({
         <ApiMetric label="High / mo" value={formatCurrency(totals.high)} tone="amber" />
       </section>
       <div className="rounded border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
-        Monthly costs are editable estimates.
+        Monthly costs prefer provider comparisons and per-environment estimates. Legacy low, expected, and high values remain editable as fallback totals.
       </div>
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <DashboardPanel title="Cost Inputs" icon={<DollarSign size={14} />}>
+        <DashboardPanel title="Provider Cost Inputs" icon={<DollarSign size={14} />}>
           <div className="space-y-2">
             {requirements.length ? requirements.map((requirement) => (
-              <div key={requirement.id} className="grid gap-2 rounded border border-slate-800 bg-board-950/70 p-2 md:grid-cols-[1fr_96px_96px_96px]">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-200">{requirement.name}</div>
-                  <input value={requirement.billingModel} onChange={(event) => onUpdate(requirement.id, { billingModel: event.target.value })} className="mt-1 w-full bg-transparent text-[11px] text-slate-500 outline-none" />
+              <div key={requirement.id} className="rounded border border-slate-800 bg-board-950/70 p-2">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-slate-200">{requirement.name}</div>
+                    <div className="text-[11px] text-slate-500">{requirement.category}</div>
+                  </div>
+                  <ControlButton type="button" variant="ghost" onClick={() => addProvider(requirement)} className="h-8 px-2 text-xs"><Plus size={12} /> Provider</ControlButton>
                 </div>
-                <CostInput label="Low" value={requirement.estimatedMonthlyCost.low} onChange={(low) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, low } })} />
-                <CostInput label="Expected" value={requirement.estimatedMonthlyCost.expected} onChange={(expected) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, expected } })} />
-                <CostInput label="High" value={requirement.estimatedMonthlyCost.high} onChange={(high) => onUpdate(requirement.id, { estimatedMonthlyCost: { ...requirement.estimatedMonthlyCost, high } })} />
+                <div className="space-y-2">
+                  {requirement.providerComparisons.map((provider) => (
+                    <div key={provider.id} className="grid gap-2 rounded border border-slate-800 bg-board-900/80 p-2">
+                      <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
+                        <input value={provider.providerName} onChange={(event) => updateProvider(requirement, provider.id, { providerName: event.target.value })} placeholder="Provider" className={fieldClass} />
+                        <input value={provider.billingModel} onChange={(event) => updateProvider(requirement, provider.id, { billingModel: event.target.value })} placeholder="Billing model" className={fieldClass} />
+                        <label className="inline-flex h-9 items-center gap-2 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300">
+                          <input type="checkbox" checked={provider.recommended} onChange={(event) => updateProvider(requirement, provider.id, { recommended: event.target.checked })} />
+                          Rec
+                        </label>
+                      </div>
+                      <div className="grid gap-2 md:grid-cols-3">
+                        <CostInput label="Low" value={provider.low} onChange={(low) => updateProvider(requirement, provider.id, { low })} />
+                        <CostInput label="Expected" value={provider.expected} onChange={(expected) => updateProvider(requirement, provider.id, { expected })} />
+                        <CostInput label="High" value={provider.high} onChange={(high) => updateProvider(requirement, provider.id, { high })} />
+                      </div>
+                      <div className="grid gap-2 md:grid-cols-2">
+                        <input value={provider.pricingUrl ?? ""} onChange={(event) => updateProvider(requirement, provider.id, { pricingUrl: event.target.value || undefined })} placeholder="Pricing URL" className={fieldClass} />
+                        <input value={provider.freeTier} onChange={(event) => updateProvider(requirement, provider.id, { freeTier: event.target.value })} placeholder="Free tier" className={fieldClass} />
+                        <input value={provider.supportPlan} onChange={(event) => updateProvider(requirement, provider.id, { supportPlan: event.target.value })} placeholder="Support plan" className={fieldClass} />
+                        <input value={provider.egressNotes} onChange={(event) => updateProvider(requirement, provider.id, { egressNotes: event.target.value })} placeholder="Egress / overage notes" className={fieldClass} />
+                      </div>
+                      <textarea value={provider.usageAssumptions} onChange={(event) => updateProvider(requirement, provider.id, { usageAssumptions: event.target.value })} rows={2} placeholder="Usage assumptions" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                      <textarea value={provider.recommendationReason} onChange={(event) => updateProvider(requirement, provider.id, { recommendationReason: event.target.value })} rows={2} placeholder="Recommendation reason" className={cn(fieldClass, "h-auto resize-none py-2")} />
+                    </div>
+                  ))}
+                </div>
               </div>
             )) : <div className="rounded border border-dashed border-slate-800 p-3 text-xs text-slate-600">No cost inputs</div>}
           </div>
         </DashboardPanel>
-        <DashboardPanel title="By Category" icon={<GitBranch size={14} />}>
+        <DashboardPanel title="By Provider" icon={<GitBranch size={14} />}>
           <ItemList
-            empty="No categories yet"
-            items={byCategory.map(([category, total]) => ({
-              id: category,
-              title: category,
+            empty="No providers yet"
+            items={byProvider.map(([provider, total]) => ({
+              id: provider,
+              title: provider,
+              meta: formatCurrency(total),
+            }))}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="By Environment" icon={<Server size={14} />}>
+          <ItemList
+            empty="No environment spend yet"
+            items={byEnvironment.map(({ environmentName, total }) => ({
+              id: environmentName,
+              title: environmentName,
               meta: formatCurrency(total),
             }))}
           />
@@ -679,6 +2256,7 @@ function ApiSignalsTab({
                 <div className="text-sm font-semibold text-slate-100">{suggestion.name}</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   <span className="rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-400">{suggestion.category}</span>
+                  <span className="rounded border border-cyan-300/20 bg-cyan-300/10 px-2 py-1 text-[11px] text-cyan-100">{suggestion.signalKind}</span>
                   <span className="rounded border border-violet-300/20 bg-violet-300/10 px-2 py-1 text-[11px] text-violet-100">{suggestion.confidence}%</span>
                 </div>
               </div>
@@ -912,13 +2490,82 @@ function parseCostValue(value: string) {
 
 function costTotals(requirements: ApiRequirement[]) {
   return requirements.reduce(
-    (totals, requirement) => ({
-      low: totals.low + requirement.estimatedMonthlyCost.low,
-      expected: totals.expected + requirement.estimatedMonthlyCost.expected,
-      high: totals.high + requirement.estimatedMonthlyCost.high,
-    }),
+    (totals, requirement) => {
+      const estimate = integrationCostEstimate(requirement);
+      return {
+        low: totals.low + estimate.low,
+        expected: totals.expected + estimate.expected,
+        high: totals.high + estimate.high,
+      };
+    },
     { ...emptyCost },
   );
+}
+
+function integrationCostEstimate(requirement: ApiRequirement) {
+  const recommended = requirement.providerComparisons.find((provider) => provider.recommended);
+  const fallback = requirement.providerComparisons.find((provider) => provider.providerName.trim()) ?? requirement.providerComparisons[0];
+  if (recommended || fallback) {
+    const provider = recommended ?? fallback;
+    return { low: provider.low, expected: provider.expected, high: provider.high };
+  }
+  return requirement.estimatedMonthlyCost;
+}
+
+function integrationExpectedCost(requirement: ApiRequirement) {
+  return integrationCostEstimate(requirement).expected;
+}
+
+function hasMissingSecret(requirement: ApiRequirement) {
+  return requirement.environments.some(
+    (environment) =>
+      environment.secretStatus === "Missing" &&
+      environment.configStatus !== "Not needed",
+  );
+}
+
+function isProductionReady(requirement: ApiRequirement) {
+  const production = requirement.environments.find((environment) => environment.environment === "Production");
+  return (
+    requirement.status === "Configured" &&
+    production?.configStatus === "Configured" &&
+    production.secretStatus === "Present" &&
+    (production.healthStatus === "Healthy" || requirement.operationalStatus === "Healthy")
+  );
+}
+
+function integrationMetrics(requirements: ApiRequirement[]) {
+  return requirements.reduce(
+    (metrics, requirement) => ({
+      productionReady: metrics.productionReady + (isProductionReady(requirement) ? 1 : 0),
+      missingSecrets: metrics.missingSecrets + (hasMissingSecret(requirement) ? 1 : 0),
+      unresearched: metrics.unresearched + (!requirement.researchedAt ? 1 : 0),
+      unowned: metrics.unowned + (!requirement.ownerRoleId ? 1 : 0),
+      blocked: metrics.blocked + (requirement.status === "Blocked" ? 1 : 0),
+    }),
+    { productionReady: 0, missingSecrets: 0, unresearched: 0, unowned: 0, blocked: 0 },
+  );
+}
+
+function isStale(timestamp?: string) {
+  if (!timestamp) return false;
+  const time = Date.parse(timestamp);
+  if (!Number.isFinite(time)) return true;
+  return Date.now() - time > 30 * 24 * 60 * 60 * 1000;
+}
+
+function healthBadgeClass(status: ApiHealthStatus) {
+  if (status === "Healthy") return "border-emerald-300/20 bg-emerald-300/10 text-emerald-100";
+  if (status === "Degraded" || status === "Rate-limited") return "border-amber-300/20 bg-amber-300/10 text-amber-100";
+  if (status === "Failing") return "border-red-300/20 bg-red-300/10 text-red-100";
+  return "border-slate-700 bg-board-950 text-slate-400";
+}
+
+function healthTextClass(status: ApiHealthStatus) {
+  if (status === "Healthy") return "text-emerald-200";
+  if (status === "Degraded" || status === "Rate-limited") return "text-amber-200";
+  if (status === "Failing") return "text-red-200";
+  return "text-slate-400";
 }
 
 function formatCurrency(value: number) {
@@ -937,8 +2584,14 @@ function sameApiRequirement(requirement: ApiRequirement, suggestion: ApiRequirem
   );
 }
 
+function classifySignal(ruleId: string, confidence: number, matchCount: number): ApiRequirementSuggestion["signalKind"] {
+  if (["auth", "payments", "database", "llm"].includes(ruleId) || confidence >= 82) return "Required dependency";
+  if (matchCount === 1 && confidence < 66) return "Possible";
+  return "Provider choice";
+}
+
 const apiSignalRules: Array<
-  Omit<ApiRequirementSuggestion, "id" | "linkedNodeIds" | "confidence" | "rationale"> & {
+  Omit<ApiRequirementSuggestion, "id" | "linkedNodeIds" | "confidence" | "rationale" | "signalKind"> & {
     id: string;
     keywords: string[];
   }
@@ -1151,6 +2804,7 @@ function inferApiSuggestions(
         authType: rule.authType,
         priority: rule.priority,
         confidence,
+        signalKind: classifySignal(rule.id, confidence, matches.length),
         linkedNodeIds: matches.map((match) => match.node.id),
         rationale: `${keywordHits} signal${keywordHits === 1 ? "" : "s"} across ${matches.length} node${matches.length === 1 ? "" : "s"}: ${sourceTitles}.`,
         billingModel: rule.billingModel,

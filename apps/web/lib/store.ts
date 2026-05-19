@@ -6,9 +6,17 @@ import { starterDocument } from "./starter-data";
 import {
   ActivityEvent,
   ActivityFilter,
+  ApiEnvironmentRecord,
   ApiRequirement,
   ApiRequirementSuggestion,
+  ApiProviderComparison,
   ApiResearchItem,
+  BackendHostingRequirement,
+  BackendProviderEstimate,
+  BackendReliabilitySignal,
+  BackendSecurityCheck,
+  BackendStorageProfile,
+  BackendUsageSnapshot,
   defaultWarMapViews,
   CaptureType,
   defaultWorkspaceLayout,
@@ -143,6 +151,59 @@ type WarRoomState = WarRoomDocument & {
   ) => string;
   updateApiResearchItem: (id: string, patch: Partial<ApiResearchItem>) => void;
   deleteApiResearchItem: (id: string) => void;
+  addBackendHostingRequirement: (
+    input: Partial<BackendHostingRequirement> &
+      Pick<BackendHostingRequirement, "title">,
+  ) => string;
+  updateBackendHostingRequirement: (
+    id: string,
+    patch: Partial<BackendHostingRequirement>,
+  ) => void;
+  deleteBackendHostingRequirement: (id: string) => void;
+  addBackendProviderEstimate: (
+    input: Partial<BackendProviderEstimate> &
+      Pick<BackendProviderEstimate, "provider" | "costArea">,
+  ) => string;
+  updateBackendProviderEstimate: (
+    id: string,
+    patch: Partial<BackendProviderEstimate>,
+  ) => void;
+  deleteBackendProviderEstimate: (id: string) => void;
+  addBackendSecurityCheck: (
+    input: Partial<BackendSecurityCheck> &
+      Pick<BackendSecurityCheck, "title">,
+  ) => string;
+  updateBackendSecurityCheck: (
+    id: string,
+    patch: Partial<BackendSecurityCheck>,
+  ) => void;
+  deleteBackendSecurityCheck: (id: string) => void;
+  addBackendStorageProfile: (
+    input: Partial<BackendStorageProfile> &
+      Pick<BackendStorageProfile, "label">,
+  ) => string;
+  updateBackendStorageProfile: (
+    id: string,
+    patch: Partial<BackendStorageProfile>,
+  ) => void;
+  deleteBackendStorageProfile: (id: string) => void;
+  addBackendUsageSnapshot: (
+    input?: Partial<BackendUsageSnapshot>,
+  ) => string;
+  updateBackendUsageSnapshot: (
+    id: string,
+    patch: Partial<BackendUsageSnapshot>,
+  ) => void;
+  deleteBackendUsageSnapshot: (id: string) => void;
+  addBackendReliabilitySignal: (
+    input: Partial<BackendReliabilitySignal> &
+      Pick<BackendReliabilitySignal, "title">,
+  ) => string;
+  updateBackendReliabilitySignal: (
+    id: string,
+    patch: Partial<BackendReliabilitySignal>,
+  ) => void;
+  deleteBackendReliabilitySignal: (id: string) => void;
   updateRole: (id: string, patch: Partial<PlanningRole>) => void;
   addNode: (input?: Partial<WarMapNode>) => void;
   setNodeParent: (id: string, parentNodeId?: string) => void;
@@ -231,6 +292,108 @@ function uniqueIds(ids: string[]) {
   return Array.from(new Set(ids.filter(Boolean)));
 }
 
+function defaultApiEnvironments(
+  secretName = "",
+  estimatedMonthlyCost = 0,
+): ApiEnvironmentRecord[] {
+  return [
+    {
+      environment: "Local",
+      enabled: true,
+      configStatus: "Needed",
+      secretName,
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: 0,
+      notes: "",
+    },
+    {
+      environment: "Staging",
+      enabled: false,
+      configStatus: "Needed",
+      secretName,
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: 0,
+      notes: "",
+    },
+    {
+      environment: "Production",
+      enabled: false,
+      configStatus: "Needed",
+      secretName,
+      secretStatus: "Unknown",
+      healthStatus: "Unknown",
+      quotaStatus: "Unknown",
+      expectedMonthlyCost: estimatedMonthlyCost,
+      notes: "",
+    },
+  ];
+}
+
+function normalizeApiEnvironments(
+  environments: ApiEnvironmentRecord[] | undefined,
+  secretName: string,
+  estimatedMonthlyCost: number,
+): ApiEnvironmentRecord[] {
+  const existing = new Map(
+    (environments ?? []).map((environment) => [
+      environment.environment,
+      environment,
+    ]),
+  );
+  return defaultApiEnvironments(secretName, estimatedMonthlyCost).map(
+    (fallback) => ({ ...fallback, ...existing.get(fallback.environment) }),
+  );
+}
+
+function defaultProviderComparison(
+  requirement: Pick<
+    ApiRequirement,
+    "name" | "billingModel" | "estimatedMonthlyCost"
+  >,
+): ApiProviderComparison {
+  return {
+    id: uid("api_provider"),
+    providerName: requirement.name,
+    billingModel: requirement.billingModel || "Usage based",
+    freeTier: "",
+    usageAssumptions: "",
+    supportPlan: "",
+    egressNotes: "",
+    low: requirement.estimatedMonthlyCost.low,
+    expected: requirement.estimatedMonthlyCost.expected,
+    high: requirement.estimatedMonthlyCost.high,
+    recommended: true,
+    recommendationReason: "",
+  };
+}
+
+function normalizeApiRequirement(requirement: ApiRequirement): ApiRequirement {
+  const environments = normalizeApiEnvironments(
+    requirement.environments,
+    requirement.keyName,
+    requirement.estimatedMonthlyCost.expected,
+  );
+  const providerComparisons = requirement.providerComparisons?.length
+    ? requirement.providerComparisons
+    : [defaultProviderComparison(requirement)];
+  return {
+    ...requirement,
+    environments,
+    providerComparisons,
+    ownerRoleId: requirement.ownerRoleId ?? "",
+    linkedTaskIds: requirement.linkedTaskIds ?? [],
+    linkedDecisionIds: requirement.linkedDecisionIds ?? [],
+    reviewCadence: requirement.reviewCadence ?? "Monthly",
+    operationalStatus: requirement.operationalStatus ?? "Unknown",
+    quotaNotes: requirement.quotaNotes ?? "",
+    webhookStatus: requirement.webhookStatus ?? "Unknown",
+  };
+}
+
 function parseStoredProjectIndex(raw: string): ProjectIndex | undefined {
   try {
     const parsed = projectIndexSchema.safeParse(JSON.parse(raw));
@@ -303,6 +466,12 @@ function toDocument(state: WarRoomState): WarRoomDocument {
     decisions: state.decisions,
     apiRequirements: state.apiRequirements,
     apiResearchItems: state.apiResearchItems,
+    backendHostingRequirements: state.backendHostingRequirements,
+    backendProviderEstimates: state.backendProviderEstimates,
+    backendSecurityChecks: state.backendSecurityChecks,
+    backendStorageProfiles: state.backendStorageProfiles,
+    backendUsageSnapshots: state.backendUsageSnapshots,
+    backendReliabilitySignals: state.backendReliabilitySignals,
     activities: state.activities,
     roles: state.roles,
     layout: state.layout,
@@ -349,6 +518,7 @@ function normalizeDocument(document: WarRoomDocument): WarRoomDocument {
       ...edge,
       viewId: "overview" as WarMapViewId,
     })),
+    apiRequirements: document.apiRequirements.map(normalizeApiRequirement),
   };
 }
 
@@ -558,6 +728,35 @@ function defaultCategoryFor(type: CaptureType): NoteCategory {
   if (type === "Research item") return "Research";
   if (type === "Feature") return "Product Vision";
   return "Original Idea";
+}
+
+function formatCostDescription(value: number) {
+  return `$${Math.round(value)}/mo`;
+}
+
+function backendBaseRecord(input: {
+  id: string;
+  status?: BackendHostingRequirement["status"];
+  sourceType?: BackendHostingRequirement["sourceType"];
+  lastUpdatedAt?: string;
+  linkedNodeIds?: string[];
+  evidenceUrl?: string;
+  environment?: BackendHostingRequirement["environment"];
+  notes?: string;
+  createdAt: string;
+}) {
+  return {
+    id: input.id,
+    status: input.status ?? "Planned",
+    sourceType: input.sourceType ?? "Manual",
+    lastUpdatedAt: input.lastUpdatedAt ?? input.createdAt,
+    linkedNodeIds: uniqueIds(input.linkedNodeIds ?? []),
+    evidenceUrl: input.evidenceUrl,
+    environment: input.environment,
+    notes: input.notes ?? "",
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+  };
 }
 
 export const useWarRoomStore = create<WarRoomState>((set, get) => ({
@@ -1447,6 +1646,36 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       },
       citationUrl: input.citationUrl,
       researchedAt: input.researchedAt,
+      environments: normalizeApiEnvironments(
+        input.environments,
+        input.keyName ?? "",
+        input.estimatedMonthlyCost?.expected ?? 0,
+      ),
+      providerComparisons: input.providerComparisons?.length
+        ? input.providerComparisons
+        : [
+            defaultProviderComparison({
+              name: input.name,
+              billingModel: input.billingModel ?? "Usage based",
+              estimatedMonthlyCost: input.estimatedMonthlyCost ?? {
+                low: 0,
+                expected: 0,
+                high: 0,
+              },
+            }),
+          ],
+      ownerRoleId: input.ownerRoleId ?? "",
+      linkedTaskIds: input.linkedTaskIds ?? [],
+      linkedDecisionIds: input.linkedDecisionIds ?? [],
+      reviewCadence: input.reviewCadence ?? "Monthly",
+      nextReviewAt: input.nextReviewAt,
+      approvedDecisionId: input.approvedDecisionId,
+      operationalStatus: input.operationalStatus ?? "Unknown",
+      lastHealthyAt: input.lastHealthyAt,
+      lastIncidentAt: input.lastIncidentAt,
+      quotaNotes: input.quotaNotes ?? "",
+      webhookStatus: input.webhookStatus ?? "Unknown",
+      contractRenewalDate: input.contractRenewalDate,
       createdAt,
       updatedAt: createdAt,
     };
@@ -1608,6 +1837,15 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       citationUrl: input.citationUrl,
       confidence: input.confidence ?? 50,
       relatedApiIds: input.relatedApiIds ?? [],
+      providerName: input.providerName ?? "",
+      pros: input.pros ?? "",
+      cons: input.cons ?? "",
+      risks: input.risks ?? "",
+      slaNotes: input.slaNotes ?? "",
+      complianceFit: input.complianceFit ?? "",
+      contractConstraints: input.contractConstraints ?? "",
+      finalRecommendation: input.finalRecommendation ?? "",
+      recommendationRationale: input.recommendationRationale ?? "",
       createdAt,
       updatedAt: createdAt,
     };
@@ -1662,6 +1900,544 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
             type: "Research",
             title: "Deleted API research",
             description: "Removed integration research item",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendHostingRequirement: (input) => {
+    const createdAt = nowIso();
+    const requirement: BackendHostingRequirement = {
+      ...backendBaseRecord({
+        id: uid("backend_req"),
+        status: input.status,
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      title: input.title,
+      group: input.group ?? "Runtime",
+      requiredForProduction: input.requiredForProduction ?? true,
+      owner: input.owner ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendHostingRequirements: [
+              requirement,
+              ...document.backendHostingRequirements,
+            ],
+          },
+          {
+            type: "Research",
+            title: `Added backend requirement: "${requirement.title}"`,
+            description: `${requirement.group} / ${requirement.status}`,
+            relatedObjectId: requirement.id,
+          },
+        ),
+      ),
+    );
+    return requirement.id;
+  },
+  updateBackendHostingRequirement: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendHostingRequirements: document.backendHostingRequirements.map(
+              (requirement) =>
+                requirement.id === id
+                  ? {
+                      ...requirement,
+                      ...patch,
+                      linkedNodeIds: patch.linkedNodeIds
+                        ? uniqueIds(patch.linkedNodeIds)
+                        : requirement.linkedNodeIds,
+                      lastUpdatedAt: nowIso(),
+                      updatedAt: nowIso(),
+                    }
+                  : requirement,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend requirement",
+            description: patch.status ?? patch.title ?? "Requirement changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendHostingRequirement: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendHostingRequirements: document.backendHostingRequirements.filter(
+              (requirement) => requirement.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend requirement",
+            description: "Removed hosting requirement",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendProviderEstimate: (input) => {
+    const createdAt = nowIso();
+    const estimate: BackendProviderEstimate = {
+      ...backendBaseRecord({
+        id: uid("backend_cost"),
+        status: input.status ?? "Planned",
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      provider: input.provider,
+      costArea: input.costArea,
+      low: input.low ?? 0,
+      expected: input.expected ?? 0,
+      high: input.high ?? 0,
+      assumptions: input.assumptions ?? "",
+      recommended: input.recommended ?? false,
+      recommendationReason: input.recommendationReason ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendProviderEstimates: [
+              estimate,
+              ...document.backendProviderEstimates,
+            ],
+          },
+          {
+            type: "Research",
+            title: `Added backend cost estimate: "${estimate.provider}"`,
+            description: `${estimate.costArea} / ${formatCostDescription(estimate.expected)}`,
+            relatedObjectId: estimate.id,
+          },
+        ),
+      ),
+    );
+    return estimate.id;
+  },
+  updateBackendProviderEstimate: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendProviderEstimates: document.backendProviderEstimates.map(
+              (estimate) =>
+                estimate.id === id
+                  ? {
+                      ...estimate,
+                      ...patch,
+                      linkedNodeIds: patch.linkedNodeIds
+                        ? uniqueIds(patch.linkedNodeIds)
+                        : estimate.linkedNodeIds,
+                      lastUpdatedAt: nowIso(),
+                      updatedAt: nowIso(),
+                    }
+                  : estimate,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend cost estimate",
+            description:
+              patch.provider ?? patch.costArea ?? "Provider cost changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendProviderEstimate: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendProviderEstimates: document.backendProviderEstimates.filter(
+              (estimate) => estimate.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend cost estimate",
+            description: "Removed provider estimate row",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendSecurityCheck: (input) => {
+    const createdAt = nowIso();
+    const check: BackendSecurityCheck = {
+      ...backendBaseRecord({
+        id: uid("backend_security"),
+        status: input.status ?? "Missing",
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      title: input.title,
+      control: input.control ?? "General",
+      severity: input.severity ?? "Medium",
+      loggingCoverage: input.loggingCoverage ?? false,
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendSecurityChecks: [check, ...document.backendSecurityChecks],
+          },
+          {
+            type: "Research",
+            title: `Added backend security check: "${check.title}"`,
+            description: `${check.severity} / ${check.status}`,
+            relatedObjectId: check.id,
+          },
+        ),
+      ),
+    );
+    return check.id;
+  },
+  updateBackendSecurityCheck: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendSecurityChecks: document.backendSecurityChecks.map((check) =>
+              check.id === id
+                ? {
+                    ...check,
+                    ...patch,
+                    linkedNodeIds: patch.linkedNodeIds
+                      ? uniqueIds(patch.linkedNodeIds)
+                      : check.linkedNodeIds,
+                    lastUpdatedAt: nowIso(),
+                    updatedAt: nowIso(),
+                  }
+                : check,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend security check",
+            description: patch.status ?? patch.title ?? "Security check changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendSecurityCheck: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendSecurityChecks: document.backendSecurityChecks.filter(
+              (check) => check.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend security check",
+            description: "Removed backend security evidence",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendStorageProfile: (input) => {
+    const createdAt = nowIso();
+    const profile: BackendStorageProfile = {
+      ...backendBaseRecord({
+        id: uid("backend_storage"),
+        status: input.status ?? "Planned",
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      label: input.label,
+      kind: input.kind ?? "Database",
+      sizeGb: input.sizeGb,
+      dailyGrowthGb: input.dailyGrowthGb,
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendStorageProfiles: [
+              profile,
+              ...document.backendStorageProfiles,
+            ],
+          },
+          {
+            type: "Research",
+            title: `Added backend storage profile: "${profile.label}"`,
+            description: `${profile.kind} / ${profile.sourceType}`,
+            relatedObjectId: profile.id,
+          },
+        ),
+      ),
+    );
+    return profile.id;
+  },
+  updateBackendStorageProfile: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendStorageProfiles: document.backendStorageProfiles.map(
+              (profile) =>
+                profile.id === id
+                  ? {
+                      ...profile,
+                      ...patch,
+                      linkedNodeIds: patch.linkedNodeIds
+                        ? uniqueIds(patch.linkedNodeIds)
+                        : profile.linkedNodeIds,
+                      lastUpdatedAt: nowIso(),
+                      updatedAt: nowIso(),
+                    }
+                  : profile,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend storage profile",
+            description: patch.label ?? patch.kind ?? "Storage profile changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendStorageProfile: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendStorageProfiles: document.backendStorageProfiles.filter(
+              (profile) => profile.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend storage profile",
+            description: "Removed data footprint row",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendUsageSnapshot: (input = {}) => {
+    const createdAt = nowIso();
+    const snapshot: BackendUsageSnapshot = {
+      ...backendBaseRecord({
+        id: uid("backend_usage"),
+        status: input.status ?? "Planned",
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      kind: input.kind ?? "Estimate",
+      requestsPerMinute: input.requestsPerMinute,
+      activeUsers: input.activeUsers,
+      jobRuns: input.jobRuns,
+      queueDepth: input.queueDepth,
+      apiErrorRate: input.apiErrorRate,
+      latencyP95Ms: input.latencyP95Ms,
+      saturationPercent: input.saturationPercent,
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendUsageSnapshots: [
+              snapshot,
+              ...document.backendUsageSnapshots,
+            ],
+          },
+          {
+            type: "Research",
+            title: "Added backend usage snapshot",
+            description: `${snapshot.kind} / ${snapshot.sourceType}`,
+            relatedObjectId: snapshot.id,
+          },
+        ),
+      ),
+    );
+    return snapshot.id;
+  },
+  updateBackendUsageSnapshot: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendUsageSnapshots: document.backendUsageSnapshots.map(
+              (snapshot) =>
+                snapshot.id === id
+                  ? {
+                      ...snapshot,
+                      ...patch,
+                      linkedNodeIds: patch.linkedNodeIds
+                        ? uniqueIds(patch.linkedNodeIds)
+                        : snapshot.linkedNodeIds,
+                      lastUpdatedAt: nowIso(),
+                      updatedAt: nowIso(),
+                    }
+                  : snapshot,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend usage snapshot",
+            description: patch.kind ?? "Usage snapshot changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendUsageSnapshot: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendUsageSnapshots: document.backendUsageSnapshots.filter(
+              (snapshot) => snapshot.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend usage snapshot",
+            description: "Removed usage snapshot",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addBackendReliabilitySignal: (input) => {
+    const createdAt = nowIso();
+    const signal: BackendReliabilitySignal = {
+      ...backendBaseRecord({
+        id: uid("backend_reliability"),
+        status: input.status ?? "Planned",
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        evidenceUrl: input.evidenceUrl,
+        environment: input.environment ?? "Production",
+        notes: input.notes,
+        createdAt,
+      }),
+      title: input.title,
+      kind: input.kind ?? "Health checks",
+      value: input.value ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendReliabilitySignals: [
+              signal,
+              ...document.backendReliabilitySignals,
+            ],
+          },
+          {
+            type: "Research",
+            title: `Added backend reliability signal: "${signal.title}"`,
+            description: `${signal.kind} / ${signal.status}`,
+            relatedObjectId: signal.id,
+          },
+        ),
+      ),
+    );
+    return signal.id;
+  },
+  updateBackendReliabilitySignal: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendReliabilitySignals: document.backendReliabilitySignals.map(
+              (signal) =>
+                signal.id === id
+                  ? {
+                      ...signal,
+                      ...patch,
+                      linkedNodeIds: patch.linkedNodeIds
+                        ? uniqueIds(patch.linkedNodeIds)
+                        : signal.linkedNodeIds,
+                      lastUpdatedAt: nowIso(),
+                      updatedAt: nowIso(),
+                    }
+                  : signal,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated backend reliability signal",
+            description: patch.title ?? patch.kind ?? "Reliability signal changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteBackendReliabilitySignal: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            backendReliabilitySignals: document.backendReliabilitySignals.filter(
+              (signal) => signal.id !== id,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted backend reliability signal",
+            description: "Removed reliability signal",
             relatedObjectId: id,
           },
         ),
@@ -1873,6 +2649,78 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
                     updatedAt: nowIso(),
                   }
                 : requirement,
+            ),
+            backendHostingRequirements: document.backendHostingRequirements.map((requirement) =>
+              requirement.linkedNodeIds.includes(id)
+                ? {
+                    ...requirement,
+                    linkedNodeIds: requirement.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : requirement,
+            ),
+            backendProviderEstimates: document.backendProviderEstimates.map((estimate) =>
+              estimate.linkedNodeIds.includes(id)
+                ? {
+                    ...estimate,
+                    linkedNodeIds: estimate.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : estimate,
+            ),
+            backendSecurityChecks: document.backendSecurityChecks.map((check) =>
+              check.linkedNodeIds.includes(id)
+                ? {
+                    ...check,
+                    linkedNodeIds: check.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : check,
+            ),
+            backendStorageProfiles: document.backendStorageProfiles.map((profile) =>
+              profile.linkedNodeIds.includes(id)
+                ? {
+                    ...profile,
+                    linkedNodeIds: profile.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : profile,
+            ),
+            backendUsageSnapshots: document.backendUsageSnapshots.map((snapshot) =>
+              snapshot.linkedNodeIds.includes(id)
+                ? {
+                    ...snapshot,
+                    linkedNodeIds: snapshot.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : snapshot,
+            ),
+            backendReliabilitySignals: document.backendReliabilitySignals.map((signal) =>
+              signal.linkedNodeIds.includes(id)
+                ? {
+                    ...signal,
+                    linkedNodeIds: signal.linkedNodeIds.filter(
+                      (nodeId) => nodeId !== id,
+                    ),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : signal,
             ),
           },
           {
