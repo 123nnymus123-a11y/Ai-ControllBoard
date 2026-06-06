@@ -21,7 +21,8 @@ import { categoryIcons } from "@/components/icons";
 import { ControlButton } from "@/components/control-button";
 import {
   captureTypes,
-  noteCategories,
+  interfaceFacets,
+  visibleNoteCategories,
   type CaptureType,
   type Decision,
   type Note,
@@ -37,7 +38,7 @@ type Props = {
   mode?: "compact" | "expanded";
 };
 
-type NoteListItem = Pick<Note, "id" | "title" | "type" | "category" | "updatedAt">;
+type NoteListItem = Pick<Note, "id" | "title" | "type" | "category" | "interfaceFacet" | "updatedAt">;
 
 export function ProjectNotebook({ mode = "compact" }: Props) {
   const project = useWarRoomStore((state) => state.project);
@@ -88,7 +89,13 @@ export function ProjectNotebook({ mode = "compact" }: Props) {
   }, [notes, selectedNoteId, setSelectedNote]);
 
   function createBlankNote(category = selectedCategory) {
-    const id = addNote({ title: "New notebook note", body: "", category, type: "Note" });
+    const id = addNote({
+      title: "New notebook note",
+      body: "",
+      category,
+      type: "Note",
+      interfaceFacet: category === "Frontend" ? "Implementation" : undefined,
+    });
     setSelectedNote(id);
     setExpandedPanel("notebook");
   }
@@ -97,7 +104,13 @@ export function ProjectNotebook({ mode = "compact" }: Props) {
     event.preventDefault();
     const clean = draft.trim();
     if (!clean) return;
-    addNote({ title: clean.split(/\r?\n/)[0] ?? "Untitled note", body: clean, category: selectedCategory, type: "Note" });
+    addNote({
+      title: clean.split(/\r?\n/)[0] ?? "Untitled note",
+      body: clean,
+      category: selectedCategory,
+      type: "Note",
+      interfaceFacet: selectedCategory === "Frontend" ? "Implementation" : undefined,
+    });
     setDraft("");
   }
 
@@ -280,9 +293,9 @@ function NotebookSidebar({
 
       <div className="mb-2 text-xs text-slate-500">{notes.length} notes across the project</div>
       <div className="space-y-1">
-        {noteCategories.map((category) => {
+        {visibleNoteCategories.map((category) => {
           const Icon = categoryIcons[category];
-          const count = notes.filter((note) => note.category === category).length;
+          const count = notes.filter((note) => noteBelongsToCategory(note, category)).length;
           return (
             <button
               key={category}
@@ -373,7 +386,7 @@ function NotebookSurface({
 
   const important = notes.filter((note) => note.important);
   const unlinked = notes.filter((note) => isUnlinkedNote(note, nodes, tasks, decisions));
-  const coverage = noteCategories.filter((category) => notes.some((note) => note.category === category)).length;
+  const coverage = visibleNoteCategories.filter((category) => notes.some((note) => noteBelongsToCategory(note, category))).length;
   const emptyNotes = notes.filter((note) => !note.body.trim());
   const recent = [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
 
@@ -393,7 +406,7 @@ function NotebookSurface({
         <InsightCard label="Total notes" value={notes.length} />
         <InsightCard label="Important" value={important.length} tone="amber" />
         <InsightCard label="Unlinked" value={unlinked.length} tone="violet" />
-        <InsightCard label="Category coverage" value={`${coverage}/${noteCategories.length}`} tone="green" />
+        <InsightCard label="Category coverage" value={`${coverage}/${visibleNoteCategories.length}`} tone="green" />
       </section>
 
       <section className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -404,16 +417,16 @@ function NotebookSurface({
           <div className="space-y-2">
             <AttentionRow label="Empty drafts" value={emptyNotes.length} />
             <AttentionRow label="Unlinked notes" value={unlinked.length} />
-            <AttentionRow label="Categories without notes" value={noteCategories.length - coverage} />
+            <AttentionRow label="Categories without notes" value={visibleNoteCategories.length - coverage} />
           </div>
         </Panel>
       </section>
 
       <Panel title="Category Coverage" icon={<Tags size={14} />}>
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-          {noteCategories.map((category) => {
+          {visibleNoteCategories.map((category) => {
             const Icon = categoryIcons[category];
-            const count = notes.filter((note) => note.category === category).length;
+            const count = notes.filter((note) => noteBelongsToCategory(note, category)).length;
             return (
               <div key={category} className="grid grid-cols-[20px_1fr_auto] items-center gap-2 rounded border border-slate-800 bg-board-950/60 px-3 py-2 text-xs">
                 <Icon size={13} className={count ? "text-cyan-200" : "text-slate-600"} />
@@ -471,10 +484,36 @@ function NotebookEditor({
         </button>
       </div>
 
-      <div className="mb-3 grid gap-2 md:grid-cols-3">
-        <select value={note.category} onChange={(event) => updateNote(note.id, { category: event.target.value as NoteCategory })} className="h-9 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none">
-          {noteCategories.map((category) => (
+      <div className="mb-3 grid gap-2 md:grid-cols-4">
+        <select
+          value={note.category}
+          onChange={(event) => {
+            const category = event.target.value as NoteCategory;
+            updateNote(note.id, {
+              category,
+              interfaceFacet: category === "Frontend" ? note.interfaceFacet ?? "Implementation" : undefined,
+            });
+          }}
+          className="h-9 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none"
+        >
+          {note.category === "Design Notes" && <option>Design Notes</option>}
+          {visibleNoteCategories.map((category) => (
             <option key={category}>{category}</option>
+          ))}
+        </select>
+        <select
+          value={note.interfaceFacet ?? (note.category === "Design Notes" ? "Visual system" : note.category === "Frontend" ? "Implementation" : "")}
+          onChange={(event) =>
+            updateNote(note.id, {
+              category: note.category === "Design Notes" ? "Frontend" : note.category,
+              interfaceFacet: event.target.value ? (event.target.value as Note["interfaceFacet"]) : undefined,
+            })
+          }
+          className="h-9 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none"
+        >
+          <option value="">No interface facet</option>
+          {interfaceFacets.map((facet) => (
+            <option key={facet}>{facet}</option>
           ))}
         </select>
         <select value={note.type} onChange={(event) => updateNote(note.id, { type: event.target.value as CaptureType })} className="h-9 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none">
@@ -647,7 +686,7 @@ function CompactFilters({
   return (
     <section>
       <div className="mb-2 grid grid-cols-2 gap-1">
-        {noteCategories.map((category) => {
+        {visibleNoteCategories.map((category) => {
           const Icon = categoryIcons[category];
           return (
             <button
@@ -768,6 +807,7 @@ function MetadataPanel({ note }: { note: Note }) {
       <div className="mb-2 text-[11px] uppercase text-slate-500">Metadata</div>
       <div className="space-y-1 text-[11px] text-slate-400">
         <div>Category: <span className="text-slate-200">{note.category}</span></div>
+        {note.interfaceFacet && <div>Facet: <span className="text-slate-200">{note.interfaceFacet}</span></div>}
         <div>Type: <span className="text-slate-200">{note.type}</span></div>
         <div>Tags: <span className="text-slate-200">{note.tags.length ? note.tags.join(", ") : "None"}</span></div>
         <div>Created: <span className="text-slate-200">{formatDate(note.createdAt)}</span></div>
@@ -816,11 +856,18 @@ function AttentionRow({ label, value }: { label: string; value: number }) {
 function filterNotes(notes: Note[], selectedCategory: NoteCategory, noteSearch: string, noteTypeFilter: CaptureType | "All") {
   const query = noteSearch.trim().toLowerCase();
   return notes.filter((note) => {
-    const categoryMatch = note.category === selectedCategory;
+    const categoryMatch = noteBelongsToCategory(note, selectedCategory);
     const typeMatch = noteTypeFilter === "All" || note.type === noteTypeFilter;
-    const searchMatch = !query || `${note.title} ${note.body} ${note.tags.join(" ")}`.toLowerCase().includes(query);
+    const searchMatch = !query || `${note.title} ${note.body} ${note.tags.join(" ")} ${note.interfaceFacet ?? ""}`.toLowerCase().includes(query);
     return categoryMatch && typeMatch && searchMatch;
   });
+}
+
+function noteBelongsToCategory(note: Pick<Note, "category">, category: NoteCategory) {
+  if (category === "Frontend") {
+    return note.category === "Frontend" || note.category === "Design Notes";
+  }
+  return note.category === category;
 }
 
 function parseTags(value: string) {

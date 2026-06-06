@@ -1,6 +1,7 @@
 "use client";
 
 import { Keyboard, Maximize2, Minimize2, PanelLeftOpen, RotateCcw } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { type PointerEvent, useEffect, useMemo, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { HydrateWarRoom } from "@/components/hydrate-warroom";
@@ -13,7 +14,9 @@ import { WarMapCanvas } from "@/components/warmap-canvas";
 import { ControlButton } from "@/components/control-button";
 import { workspacePanelIds, type PanelId } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { exportJsonFile } from "@/lib/storage-adapter";
 import { useWarRoomStore } from "@/lib/store";
+import { commandCatalog, itemsForGroup, shortcutCatalog, shortcutGroups, type CommandId } from "@/lib/shortcut-catalog";
 
 const panelNames: Record<PanelId, string> = {
   notebook: "Notebook",
@@ -63,6 +66,13 @@ function DashboardWorkspace() {
         event.preventDefault();
         setHelpTab("commands");
         setHelpOpen((open) => !open);
+        return;
+      }
+
+      if ((event.ctrlKey || event.metaKey) && (event.key === "/" || event.key === "?")) {
+        event.preventDefault();
+        setHelpTab("shortcuts");
+        setHelpOpen(true);
         return;
       }
 
@@ -233,16 +243,6 @@ function EmptyPanel({ panelId, restorePanel }: { panelId: PanelId; restorePanel:
   );
 }
 
-const shortcuts = [
-  { keys: "Ctrl/Cmd + K", where: "Workspace", action: "Open commands" },
-  { keys: "Right-click drag", where: "WarMap Overview", action: "Lasso-select nodes" },
-  { keys: "Ctrl/Cmd + C", where: "WarMap Overview", action: "Copy selected nodes" },
-  { keys: "Ctrl/Cmd + V", where: "WarMap Overview", action: "Paste copied nodes" },
-  { keys: "Ctrl/Cmd + Z", where: "WarMap Overview", action: "Undo map change" },
-  { keys: "Ctrl/Cmd + Y", where: "WarMap Overview", action: "Redo map change" },
-  { keys: "Esc", where: "Help", action: "Close open overlay" },
-];
-
 function HelpSurface({
   activeTab,
   setActiveTab,
@@ -252,24 +252,82 @@ function HelpSurface({
   setActiveTab: (tab: "shortcuts" | "commands") => void;
   onClose: () => void;
 }) {
+  const router = useRouter();
+  const project = useWarRoomStore((state) => state.project);
   const addNote = useWarRoomStore((state) => state.addNote);
   const addTask = useWarRoomStore((state) => state.addTask);
+  const addDecision = useWarRoomStore((state) => state.addDecision);
   const addNode = useWarRoomStore((state) => state.addNode);
   const restorePanel = useWarRoomStore((state) => state.restorePanel);
   const setExpandedPanel = useWarRoomStore((state) => state.setExpandedPanel);
+  const setFullscreenPanel = useWarRoomStore((state) => state.setFullscreenPanel);
+  const resetLayout = useWarRoomStore((state) => state.resetLayout);
+  const exportDocument = useWarRoomStore((state) => state.exportDocument);
   const selectedCategory = useWarRoomStore((state) => state.selectedCategory);
 
-  const commands: { label: string; description: string; action: () => void }[] = [
-    { label: "Add note", description: "Create a blank note in the active category", action: () => addNote({ title: "New note", body: "", category: selectedCategory }) },
-    { label: "Add task", description: "Create a backlog task", action: () => addTask({ title: "New task", status: "Backlog" }) },
-    { label: "Add WarMap node", description: "Place a new node on the canvas", action: addNode },
-    { label: "Open Notebook focus", description: "Expand notebook into a full workspace", action: () => setExpandedPanel("notebook") },
-    { label: "Open Planning focus", description: "Expand planning control into workstream mode", action: () => setExpandedPanel("planning") },
-    { label: "Show all panels", description: "Bring every hidden workspace panel back", action: () => workspacePanelIds.forEach((panelId) => restorePanel(panelId)) }
-  ];
+  function actionFor(commandId: CommandId) {
+    return async () => {
+      if (commandId === "add-note") {
+        addNote({ title: "New note", body: "", category: selectedCategory });
+        return;
+      }
+      if (commandId === "add-task") {
+        addTask({ title: "New task", status: "Backlog" });
+        return;
+      }
+      if (commandId === "add-decision") {
+        addDecision({ title: "New decision", summary: "", reason: "", alternatives: "" });
+        return;
+      }
+      if (commandId === "add-warmap-node") {
+        addNode();
+        return;
+      }
+      if (commandId === "fit-warmap") {
+        window.dispatchEvent(new CustomEvent("dev-warroom:warmap-fit"));
+        return;
+      }
+      if (commandId === "toggle-snap") {
+        window.dispatchEvent(new CustomEvent("dev-warroom:warmap-toggle-snap"));
+        return;
+      }
+      if (commandId === "open-notebook-focus") {
+        setExpandedPanel("notebook");
+        return;
+      }
+      if (commandId === "open-planning-focus") {
+        setExpandedPanel("planning");
+        return;
+      }
+      if (commandId === "open-warmap-fullscreen") {
+        setFullscreenPanel("warmap");
+        return;
+      }
+      if (commandId === "open-timeline-fullscreen") {
+        setFullscreenPanel("activity");
+        return;
+      }
+      if (commandId === "show-all-panels") {
+        workspacePanelIds.forEach((panelId) => restorePanel(panelId));
+        return;
+      }
+      if (commandId === "reset-layout") {
+        resetLayout();
+        return;
+      }
+      if (commandId === "open-shortcuts-docs") {
+        router.push("/shortcuts");
+        return;
+      }
+      if (commandId === "export-json") {
+        const filename = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "dev-warroom"}.json`;
+        await exportJsonFile(filename, exportDocument());
+      }
+    };
+  }
 
-  function run(action: () => void) {
-    action();
+  async function run(action: () => Promise<void>) {
+    await action();
     onClose();
   }
 
@@ -296,23 +354,41 @@ function HelpSurface({
           </div>
         </div>
         {activeTab === "shortcuts" ? (
-          <div className="py-2">
-            {shortcuts.map((shortcut) => (
-              <div key={`${shortcut.keys}-${shortcut.action}`} className="grid grid-cols-[120px_120px_1fr] gap-3 rounded px-3 py-2 text-xs text-slate-300 max-sm:grid-cols-1">
-                <kbd className="rounded border border-slate-700 bg-board-900 px-2 py-1 text-slate-100">{shortcut.keys}</kbd>
-                <span className="text-slate-500">{shortcut.where}</span>
-                <span>{shortcut.action}</span>
-              </div>
-            ))}
+          <div className="max-h-[60vh] overflow-y-auto py-2">
+            {shortcutGroups.map((group) => {
+              const shortcuts = itemsForGroup(shortcutCatalog, group);
+              if (!shortcuts.length) return null;
+              return (
+                <section key={group} className="px-1 py-1">
+                  <div className="px-2 py-1 text-[10px] uppercase text-slate-600">{group}</div>
+                  {shortcuts.map((shortcut) => (
+                    <div key={`${shortcut.group}-${shortcut.keys}-${shortcut.action}`} className="grid grid-cols-[132px_128px_1fr] gap-3 rounded px-2 py-2 text-xs text-slate-300 max-sm:grid-cols-1">
+                      <kbd className="w-fit rounded border border-slate-700 bg-board-900 px-2 py-1 text-slate-100">{shortcut.keys}</kbd>
+                      <span className="text-slate-500">{shortcut.where}</span>
+                      <span>{shortcut.action}</span>
+                    </div>
+                  ))}
+                </section>
+              );
+            })}
           </div>
         ) : (
-          <div className="py-2">
-            {commands.map((command) => (
-              <button key={command.label} onClick={() => run(command.action)} className="w-full rounded px-3 py-2 text-left hover:bg-board-800">
-                <span className="block text-sm text-slate-100">{command.label}</span>
-                <span className="text-xs text-slate-500">{command.description}</span>
-              </button>
-            ))}
+          <div className="max-h-[60vh] overflow-y-auto py-2">
+            {shortcutGroups.map((group) => {
+              const commands = itemsForGroup(commandCatalog, group);
+              if (!commands.length) return null;
+              return (
+                <section key={group} className="px-1 py-1">
+                  <div className="px-2 py-1 text-[10px] uppercase text-slate-600">{group}</div>
+                  {commands.map((command) => (
+                    <button key={command.id} onClick={() => run(actionFor(command.id))} className="w-full rounded px-3 py-2 text-left hover:bg-board-800">
+                      <span className="block text-sm text-slate-100">{command.label}</span>
+                      <span className="text-xs text-slate-500">{command.description}</span>
+                    </button>
+                  ))}
+                </section>
+              );
+            })}
           </div>
         )}
         <button onClick={onClose} className="w-full rounded border border-slate-800 py-2 text-xs text-slate-400 hover:text-slate-100">Close</button>

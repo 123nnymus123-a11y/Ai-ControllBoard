@@ -22,6 +22,15 @@ import {
   defaultWorkspaceLayout,
   Decision,
   DecisionStatus,
+  FrontendAccessibilityCheck,
+  FrontendComponent,
+  FrontendFlow,
+  FrontendPerformanceSignal,
+  FrontendScreen,
+  FrontendStateDefinition,
+  FrontendStatus,
+  FrontendSuggestion,
+  FrontendVisualSystemItem,
   Note,
   NoteCategory,
   NotebookSurfaceId,
@@ -59,6 +68,31 @@ function projectDocumentKey(projectId: string) {
   return `${projectDocumentPrefix}${projectId}`;
 }
 
+export type PersistenceStatus = "idle" | "saving" | "saved" | "error";
+
+export type StoreNotice = {
+  tone: "success" | "error" | "info";
+  message: string;
+};
+
+export type PersistenceResult =
+  | { ok: true; savedAt: string }
+  | { ok: false; error: string };
+
+export type ImportProjectResult =
+  | { ok: true; projectId: string; message: string }
+  | { ok: false; error: string };
+
+type LoadProjectDocumentResult = {
+  document: WarRoomDocument;
+  warning?: string;
+};
+
+type LoadProjectIndexResult = {
+  index: ProjectIndex;
+  warning?: string;
+};
+
 type WarRoomState = WarRoomDocument & {
   hydrated: boolean;
   projects: ProjectRecord[];
@@ -73,6 +107,12 @@ type WarRoomState = WarRoomDocument & {
   noteSearch: string;
   noteTypeFilter: CaptureType | "All";
   activityFilter: ActivityFilter;
+  persistenceStatus: PersistenceStatus;
+  lastSavedAt?: string;
+  dirty: boolean;
+  lastError?: string;
+  storageNotice?: StoreNotice;
+  saveVersion: number;
   hydrate: () => Promise<void>;
   exportDocument: () => string;
   openProject: (projectId: string) => Promise<void>;
@@ -80,7 +120,7 @@ type WarRoomState = WarRoomDocument & {
     input?: Partial<Pick<Project, "name" | "description" | "stage">>,
   ) => Promise<void>;
   duplicateProject: (projectId: string) => Promise<void>;
-  importProjectFromJson: (content: string) => Promise<void>;
+  importProjectFromJson: (content: string) => Promise<ImportProjectResult>;
   deleteProject: (projectId: string) => Promise<void>;
   renameProject: (
     projectId: string,
@@ -151,6 +191,61 @@ type WarRoomState = WarRoomDocument & {
   ) => string;
   updateApiResearchItem: (id: string, patch: Partial<ApiResearchItem>) => void;
   deleteApiResearchItem: (id: string) => void;
+  addFrontendScreen: (
+    input: Partial<FrontendScreen> & Pick<FrontendScreen, "name">,
+  ) => string;
+  updateFrontendScreen: (id: string, patch: Partial<FrontendScreen>) => void;
+  deleteFrontendScreen: (id: string) => void;
+  addFrontendFlow: (
+    input: Partial<FrontendFlow> & Pick<FrontendFlow, "name">,
+  ) => string;
+  updateFrontendFlow: (id: string, patch: Partial<FrontendFlow>) => void;
+  deleteFrontendFlow: (id: string) => void;
+  addFrontendComponent: (
+    input: Partial<FrontendComponent> & Pick<FrontendComponent, "name">,
+  ) => string;
+  updateFrontendComponent: (
+    id: string,
+    patch: Partial<FrontendComponent>,
+  ) => void;
+  deleteFrontendComponent: (id: string) => void;
+  addFrontendState: (
+    input: Partial<FrontendStateDefinition> &
+      Pick<FrontendStateDefinition, "name">,
+  ) => string;
+  updateFrontendState: (
+    id: string,
+    patch: Partial<FrontendStateDefinition>,
+  ) => void;
+  deleteFrontendState: (id: string) => void;
+  addFrontendVisualSystemItem: (
+    input: Partial<FrontendVisualSystemItem> &
+      Pick<FrontendVisualSystemItem, "name">,
+  ) => string;
+  updateFrontendVisualSystemItem: (
+    id: string,
+    patch: Partial<FrontendVisualSystemItem>,
+  ) => void;
+  deleteFrontendVisualSystemItem: (id: string) => void;
+  addFrontendAccessibilityCheck: (
+    input: Partial<FrontendAccessibilityCheck> &
+      Pick<FrontendAccessibilityCheck, "title">,
+  ) => string;
+  updateFrontendAccessibilityCheck: (
+    id: string,
+    patch: Partial<FrontendAccessibilityCheck>,
+  ) => void;
+  deleteFrontendAccessibilityCheck: (id: string) => void;
+  addFrontendPerformanceSignal: (
+    input: Partial<FrontendPerformanceSignal> &
+      Pick<FrontendPerformanceSignal, "title">,
+  ) => string;
+  updateFrontendPerformanceSignal: (
+    id: string,
+    patch: Partial<FrontendPerformanceSignal>,
+  ) => void;
+  deleteFrontendPerformanceSignal: (id: string) => void;
+  acceptFrontendSuggestion: (suggestion: FrontendSuggestion) => string;
   addBackendHostingRequirement: (
     input: Partial<BackendHostingRequirement> &
       Pick<BackendHostingRequirement, "title">,
@@ -253,6 +348,17 @@ function resetUiState() {
     activityFilter: "All" as ActivityFilter,
     undoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
     redoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
+  };
+}
+
+function resetPersistenceState() {
+  return {
+    persistenceStatus: "idle" as PersistenceStatus,
+    lastSavedAt: undefined,
+    dirty: false,
+    lastError: undefined,
+    storageNotice: undefined,
+    saveVersion: 0,
   };
 }
 
@@ -394,7 +500,7 @@ function normalizeApiRequirement(requirement: ApiRequirement): ApiRequirement {
   };
 }
 
-function parseStoredProjectIndex(raw: string): ProjectIndex | undefined {
+export function parseStoredProjectIndex(raw: string): ProjectIndex | undefined {
   try {
     const parsed = projectIndexSchema.safeParse(JSON.parse(raw));
     return parsed.success ? normalizeProjectIndex(parsed.data) : undefined;
@@ -403,13 +509,37 @@ function parseStoredProjectIndex(raw: string): ProjectIndex | undefined {
   }
 }
 
-function parseStoredDocument(raw: string): WarRoomDocument | undefined {
+export function parseStoredDocument(raw: string): WarRoomDocument | undefined {
   try {
     const parsed = documentSchema.safeParse(JSON.parse(raw));
     return parsed.success ? normalizeDocument(parsed.data) : undefined;
   } catch {
     return undefined;
   }
+}
+
+export function parseProjectImport(content: string):
+  | { ok: true; document: WarRoomDocument }
+  | { ok: false; error: string } {
+  let json: unknown;
+  try {
+    json = JSON.parse(content);
+  } catch {
+    return {
+      ok: false,
+      error: "Import failed: the selected file is not valid JSON.",
+    };
+  }
+
+  const parsed = documentSchema.safeParse(json);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: "Import failed: JSON does not match the WarRoom project schema.",
+    };
+  }
+
+  return { ok: true, document: normalizeDocument(parsed.data) };
 }
 
 function withProjectRecord(
@@ -426,32 +556,106 @@ function withProjectRecord(
   });
 }
 
-async function persistProjectIndex(index: ProjectIndex) {
-  if (typeof window === "undefined") return;
-  try {
+function persistenceErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === "string" && error) return error;
+  return fallback;
+}
+
+export async function persistWithRetry(
+  operation: () => Promise<void>,
+  context: string,
+): Promise<PersistenceResult> {
+  if (typeof window === "undefined") return { ok: true, savedAt: nowIso() };
+
+  let lastError = context;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await operation();
+      return { ok: true, savedAt: nowIso() };
+    } catch (error) {
+      lastError = persistenceErrorMessage(error, context);
+      console.error(context, error);
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
+
+async function persistProjectIndex(
+  index: ProjectIndex,
+): Promise<PersistenceResult> {
+  return persistWithRetry(async () => {
     await saveRawProjectIndex(
       projectIndexKey,
       JSON.stringify(normalizeProjectIndex(index)),
     );
-  } catch (error) {
-    console.error("Failed to persist project index", error);
-  }
+  }, "Failed to persist project index");
 }
 
 async function persistProjectDocument(
   projectId: string,
   document: WarRoomDocument,
-) {
-  if (typeof window === "undefined") return;
-  try {
+): Promise<PersistenceResult> {
+  return persistWithRetry(async () => {
     await saveRawProjectDocument(
       projectDocumentKey(projectId),
       projectId,
       JSON.stringify(document),
     );
-  } catch (error) {
-    console.error("Failed to persist WarRoom project", error);
-  }
+  }, "Failed to persist WarRoom project");
+}
+
+async function persistProjectSnapshot(
+  projectId: string,
+  document: WarRoomDocument,
+  index: ProjectIndex,
+): Promise<PersistenceResult> {
+  return persistWithRetry(async () => {
+    await saveRawProjectDocument(
+      projectDocumentKey(projectId),
+      projectId,
+      JSON.stringify(document),
+    );
+    await saveRawProjectIndex(
+      projectIndexKey,
+      JSON.stringify(normalizeProjectIndex(index)),
+    );
+  }, "Failed to persist project data");
+}
+
+function persistenceSuccessPatch(savedAt: string) {
+  return {
+    persistenceStatus: "saved" as PersistenceStatus,
+    lastSavedAt: savedAt,
+    dirty: false,
+    lastError: undefined,
+  };
+}
+
+function persistenceFailurePatch(error: string) {
+  return {
+    persistenceStatus: "error" as PersistenceStatus,
+    dirty: true,
+    lastError: error,
+  };
+}
+
+export function persistencePatchForResult(
+  currentVersion: number,
+  resultVersion: number,
+  result: PersistenceResult,
+) {
+  if (currentVersion !== resultVersion) return {};
+  return result.ok
+    ? persistenceSuccessPatch(result.savedAt)
+    : persistenceFailurePatch(result.error);
+}
+
+function persistencePatchForSettledResult(result: PersistenceResult) {
+  return result.ok
+    ? persistenceSuccessPatch(result.savedAt)
+    : persistenceFailurePatch(result.error);
 }
 
 function toDocument(state: WarRoomState): WarRoomDocument {
@@ -466,6 +670,13 @@ function toDocument(state: WarRoomState): WarRoomDocument {
     decisions: state.decisions,
     apiRequirements: state.apiRequirements,
     apiResearchItems: state.apiResearchItems,
+    frontendScreens: state.frontendScreens,
+    frontendFlows: state.frontendFlows,
+    frontendComponents: state.frontendComponents,
+    frontendStates: state.frontendStates,
+    frontendVisualSystemItems: state.frontendVisualSystemItems,
+    frontendAccessibilityChecks: state.frontendAccessibilityChecks,
+    frontendPerformanceSignals: state.frontendPerformanceSignals,
     backendHostingRequirements: state.backendHostingRequirements,
     backendProviderEstimates: state.backendProviderEstimates,
     backendSecurityChecks: state.backendSecurityChecks,
@@ -478,7 +689,7 @@ function toDocument(state: WarRoomState): WarRoomDocument {
   };
 }
 
-function normalizeDocument(document: WarRoomDocument): WarRoomDocument {
+export function normalizeDocument(document: WarRoomDocument): WarRoomDocument {
   const viewsById = new Map([
     ...defaultWarMapViews.map((view) => [view.id, view] as const),
     ...document.warMapViews.map((view) => [view.id, view] as const),
@@ -487,36 +698,37 @@ function normalizeDocument(document: WarRoomDocument): WarRoomDocument {
     (view) => viewsById.get(view.id) ?? view,
   );
 
-  const viewOffsets: Partial<Record<WarMapViewId, { x: number; y: number }>> = {
-    "original-idea": { x: 1080, y: 0 },
-    frontend: { x: 0, y: 860 },
-    backend: { x: 1080, y: 860 },
-    database: { x: 2160, y: 860 },
-  };
-  const normalizedNodes = document.nodes.map((node) => {
-    const sourceViewId = node.viewId ?? "overview";
-    const offset = sourceViewId === "overview" ? undefined : viewOffsets[sourceViewId];
-    return {
-      ...node,
-      viewId: "overview" as WarMapViewId,
-      targetViewId: undefined,
-      size: normalizeNodeSize(node.size),
-      position: offset
-        ? {
-            x: node.position.x + offset.x,
-            y: node.position.y + offset.y,
-          }
-        : node.position,
-    };
+  const normalizedNodes = document.nodes.map((node) => ({
+    ...node,
+    viewId: node.viewId ?? ("overview" as WarMapViewId),
+    size: normalizeNodeSize(node.size),
+  }));
+
+  const notes = document.notes.map((note) => {
+    if (note.interfaceFacet) return note;
+    if (note.category === "Design Notes") {
+      return { ...note, interfaceFacet: "Visual system" as const };
+    }
+    if (note.category === "Frontend") {
+      const text = `${note.title} ${note.body} ${note.tags.join(" ")}`.toLowerCase();
+      return {
+        ...note,
+        interfaceFacet: text.includes("?") || text.includes("question")
+          ? "Question" as const
+          : "Implementation" as const,
+      };
+    }
+    return note;
   });
 
   return {
     ...document,
     warMapViews,
+    notes,
     nodes: normalizedNodes,
     edges: document.edges.map((edge) => ({
       ...edge,
-      viewId: "overview" as WarMapViewId,
+      viewId: edge.viewId ?? ("overview" as WarMapViewId),
     })),
     apiRequirements: document.apiRequirements.map(normalizeApiRequirement),
   };
@@ -540,10 +752,40 @@ function appendActivity(
   };
 }
 
+function scheduleProjectPersistence(
+  projectId: string,
+  document: WarRoomDocument,
+  index: ProjectIndex,
+  saveVersion: number,
+) {
+  void persistProjectSnapshot(projectId, document, index)
+    .then((result) => {
+      useWarRoomStore.setState((state) =>
+        persistencePatchForResult(state.saveVersion, saveVersion, result),
+      );
+    })
+    .catch((error: unknown) => {
+      useWarRoomStore.setState((state) =>
+        persistencePatchForResult(state.saveVersion, saveVersion, {
+          ok: false,
+          error: persistenceErrorMessage(
+            error,
+            "Failed to persist project data",
+          ),
+        }),
+      );
+    });
+}
+
 function persistActiveProject(
   state: WarRoomState,
   document: WarRoomDocument,
-): Partial<Pick<WarRoomState, "projects">> {
+): Partial<
+  Pick<
+    WarRoomState,
+    "projects" | "persistenceStatus" | "dirty" | "lastError" | "saveVersion"
+  >
+> {
   if (!state.currentProjectId) return {};
   const existing = state.projects.find(
     (project) => project.id === state.currentProjectId,
@@ -560,9 +802,20 @@ function persistActiveProject(
     },
     record,
   );
-  void persistProjectDocument(state.currentProjectId, document);
-  void persistProjectIndex(index);
-  return { projects: index.projects };
+  const saveVersion = state.saveVersion + 1;
+  scheduleProjectPersistence(
+    state.currentProjectId,
+    document,
+    index,
+    saveVersion,
+  );
+  return {
+    projects: index.projects,
+    persistenceStatus: "saving",
+    dirty: true,
+    lastError: undefined,
+    saveVersion,
+  };
 }
 
 function saveMutation(
@@ -654,18 +907,7 @@ function newProjectDocument(
   };
 }
 
-async function loadProjectDocument(
-  record: ProjectRecord,
-): Promise<WarRoomDocument> {
-  const raw = await loadRawProjectDocument(
-    projectDocumentKey(record.id),
-    record.id,
-  );
-  if (raw) {
-    const document = parseStoredDocument(raw);
-    if (document) return document;
-  }
-
+export function fallbackProjectDocument(record: ProjectRecord): WarRoomDocument {
   const document = cloneStarter();
   return {
     ...document,
@@ -682,19 +924,75 @@ async function loadProjectDocument(
   };
 }
 
-async function loadOrMigrateProjectIndex(): Promise<ProjectIndex> {
-  const rawIndex = await loadRawProjectIndex(projectIndexKey);
+export function documentFromStoredRaw(
+  record: ProjectRecord,
+  raw: string | null,
+): LoadProjectDocumentResult {
+  if (raw === null) return { document: fallbackProjectDocument(record) };
+
+  const document = parseStoredDocument(raw);
+  if (document) return { document };
+
+  return {
+    document: fallbackProjectDocument(record),
+    warning: `Could not read stored project data for "${record.name}". A starter copy was opened instead.`,
+  };
+}
+
+async function loadProjectDocument(
+  record: ProjectRecord,
+): Promise<LoadProjectDocumentResult> {
+  try {
+    const raw = await loadRawProjectDocument(
+      projectDocumentKey(record.id),
+      record.id,
+    );
+    return documentFromStoredRaw(record, raw);
+  } catch (error) {
+    return {
+      document: fallbackProjectDocument(record),
+      warning: persistenceErrorMessage(
+        error,
+        `Could not load stored project data for "${record.name}". A starter copy was opened instead.`,
+      ),
+    };
+  }
+}
+
+async function loadOrMigrateProjectIndex(): Promise<LoadProjectIndexResult> {
+  let rawIndex: string | null;
+  try {
+    rawIndex = await loadRawProjectIndex(projectIndexKey);
+  } catch (error) {
+    return {
+      index: emptyProjectIndex(),
+      warning: persistenceErrorMessage(
+        error,
+        "Could not load the project list. The start menu was opened empty.",
+      ),
+    };
+  }
+
   if (rawIndex) {
     const index = parseStoredProjectIndex(rawIndex);
-    if (index) return index;
+    if (index) return { index };
+    return {
+      index: emptyProjectIndex(),
+      warning: "Could not read the stored project list. Import a backup or create a new project.",
+    };
   }
 
   const legacyRaw = await loadRawDocument(legacyStorageKey);
-  if (!legacyRaw) return emptyProjectIndex();
+  if (!legacyRaw) return { index: emptyProjectIndex() };
 
   try {
     const parsed = documentSchema.safeParse(JSON.parse(legacyRaw));
-    if (!parsed.success) return emptyProjectIndex();
+    if (!parsed.success) {
+      return {
+        index: emptyProjectIndex(),
+        warning: "Legacy project data did not match the WarRoom project schema.",
+      };
+    }
     const document = normalizeDocument(parsed.data);
     const now = nowIso();
     const projectId = document.project.id || uid("project");
@@ -710,9 +1008,15 @@ async function loadOrMigrateProjectIndex(): Promise<ProjectIndex> {
     });
     await persistProjectDocument(record.id, migratedDocument);
     await persistProjectIndex(index);
-    return index;
-  } catch {
-    return emptyProjectIndex();
+    return { index };
+  } catch (error) {
+    return {
+      index: emptyProjectIndex(),
+      warning: persistenceErrorMessage(
+        error,
+        "Could not migrate the legacy project data.",
+      ),
+    };
   }
 }
 
@@ -759,6 +1063,63 @@ function backendBaseRecord(input: {
   };
 }
 
+function frontendBaseRecord(input: {
+  id: string;
+  status?: FrontendStatus;
+  sourceType?: FrontendScreen["sourceType"];
+  lastUpdatedAt?: string;
+  linkedNodeIds?: string[];
+  linkedNoteIds?: string[];
+  linkedTaskIds?: string[];
+  linkedDecisionIds?: string[];
+  evidenceUrl?: string;
+  notes?: string;
+  createdAt: string;
+}) {
+  return {
+    id: input.id,
+    status: input.status ?? "Planned",
+    sourceType: input.sourceType ?? "Manual",
+    lastUpdatedAt: input.lastUpdatedAt ?? input.createdAt,
+    linkedNodeIds: uniqueIds(input.linkedNodeIds ?? []),
+    linkedNoteIds: uniqueIds(input.linkedNoteIds ?? []),
+    linkedTaskIds: uniqueIds(input.linkedTaskIds ?? []),
+    linkedDecisionIds: uniqueIds(input.linkedDecisionIds ?? []),
+    evidenceUrl: input.evidenceUrl,
+    notes: input.notes ?? "",
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+  };
+}
+
+function normalizeFrontendLinks<T extends {
+  lastUpdatedAt: string;
+  updatedAt: string;
+  linkedNodeIds: string[];
+  linkedNoteIds: string[];
+  linkedTaskIds: string[];
+  linkedDecisionIds: string[];
+}>(item: T, patch: Partial<T>): T {
+  return {
+    ...item,
+    ...patch,
+    linkedNodeIds: patch.linkedNodeIds
+      ? uniqueIds(patch.linkedNodeIds)
+      : item.linkedNodeIds,
+    linkedNoteIds: patch.linkedNoteIds
+      ? uniqueIds(patch.linkedNoteIds)
+      : item.linkedNoteIds,
+    linkedTaskIds: patch.linkedTaskIds
+      ? uniqueIds(patch.linkedTaskIds)
+      : item.linkedTaskIds,
+    linkedDecisionIds: patch.linkedDecisionIds
+      ? uniqueIds(patch.linkedDecisionIds)
+      : item.linkedDecisionIds,
+    lastUpdatedAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+}
+
 export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   ...cloneStarter(),
   hydrated: false,
@@ -774,12 +1135,14 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   noteSearch: "",
   noteTypeFilter: "All",
   activityFilter: "All",
+  ...resetPersistenceState(),
   undoStack: [],
   redoStack: [],
   hydrate: async () => {
     if (typeof window === "undefined") return;
     if (get().hydrated) return;
-    const index = await loadOrMigrateProjectIndex();
+    const indexResult = await loadOrMigrateProjectIndex();
+    const index = indexResult.index;
     if (!index.projects.length || !index.recentProjectId) {
       set({
         ...cloneStarter(),
@@ -788,6 +1151,10 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
         currentProjectId: undefined,
         startMenuOpen: true,
         hydrated: true,
+        ...resetPersistenceState(),
+        storageNotice: indexResult.warning
+          ? { tone: "error", message: indexResult.warning }
+          : undefined,
       });
       return;
     }
@@ -796,27 +1163,42 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
         index.projects.find(
           (project) => project.id === index.recentProjectId,
         ) ?? index.projects[0];
-      const next = await loadProjectDocument(record);
+      const loaded = await loadProjectDocument(record);
+      const next = loaded.document;
       const openedAt = nowIso();
       const openedRecord = projectRecordFromDocument(next, openedAt);
       const nextIndex = withProjectRecord(index, openedRecord);
-      void persistProjectIndex(nextIndex);
+      const persistenceResult = await persistProjectIndex(nextIndex);
       set({
         ...next,
         ...resetUiState(),
+        ...persistencePatchForSettledResult(persistenceResult),
         projects: nextIndex.projects,
         currentProjectId: openedRecord.id,
         startMenuOpen: false,
         hydrated: true,
+        storageNotice: loaded.warning
+          ? { tone: "error", message: loaded.warning }
+          : indexResult.warning
+            ? { tone: "error", message: indexResult.warning }
+          : undefined,
       });
-    } catch {
+    } catch (error) {
       set({
         ...cloneStarter(),
         ...resetUiState(),
+        ...resetPersistenceState(),
         projects: index.projects,
         currentProjectId: undefined,
         startMenuOpen: true,
         hydrated: true,
+        storageNotice: {
+          tone: "error",
+          message: persistenceErrorMessage(
+            error,
+            "Could not load the recent project. Open another project or import a backup.",
+          ),
+        },
       });
     }
   },
@@ -825,47 +1207,62 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     const state = get();
     const record = state.projects.find((project) => project.id === projectId);
     if (!record) return;
-    const document = await loadProjectDocument(record);
+    const loaded = await loadProjectDocument(record);
+    const document = loaded.document;
     const openedAt = nowIso();
     const openedRecord = projectRecordFromDocument(document, openedAt);
     const index = withProjectRecord(
       { version: 1, projects: state.projects, recentProjectId: projectId },
       openedRecord,
     );
-    void persistProjectIndex(index);
+    const persistenceResult = await persistProjectIndex(index);
     set({
       ...document,
       ...resetUiState(),
+      ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: projectId,
       startMenuOpen: false,
       hydrated: true,
+      storageNotice: loaded.warning
+        ? { tone: "error", message: loaded.warning }
+        : undefined,
     });
   },
   createProject: async (input) => {
+    const state = get();
     const document = newProjectDocument(input);
     const openedAt = nowIso();
     const record = projectRecordFromDocument(document, openedAt);
     const index = withProjectRecord(
-      { version: 1, projects: get().projects, recentProjectId: record.id },
+      { version: 1, projects: state.projects, recentProjectId: record.id },
       record,
     );
-    await persistProjectDocument(record.id, document);
-    await persistProjectIndex(index);
+    const persistenceResult = await persistProjectSnapshot(
+      record.id,
+      document,
+      index,
+    );
     set({
       ...document,
       ...resetUiState(),
+      ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: record.id,
       startMenuOpen: false,
       hydrated: true,
+      saveVersion: state.saveVersion + 1,
+      storageNotice: persistenceResult.ok
+        ? undefined
+        : { tone: "error", message: persistenceResult.error },
     });
   },
   duplicateProject: async (projectId) => {
     const state = get();
     const record = state.projects.find((project) => project.id === projectId);
     if (!record) return;
-    const source = await loadProjectDocument(record);
+    const loaded = await loadProjectDocument(record);
+    const source = loaded.document;
     const now = nowIso();
     const document = {
       ...source,
@@ -886,50 +1283,76 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       },
       duplicatedRecord,
     );
-    await persistProjectDocument(duplicatedRecord.id, document);
-    await persistProjectIndex(index);
+    const persistenceResult = await persistProjectSnapshot(
+      duplicatedRecord.id,
+      document,
+      index,
+    );
     set({
       ...document,
       ...resetUiState(),
+      ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: duplicatedRecord.id,
       startMenuOpen: false,
       hydrated: true,
+      saveVersion: state.saveVersion + 1,
+      storageNotice: loaded.warning
+        ? { tone: "error", message: loaded.warning }
+        : persistenceResult.ok
+          ? undefined
+          : { tone: "error", message: persistenceResult.error },
     });
   },
   importProjectFromJson: async (content) => {
-    let parsed;
-    try {
-      parsed = documentSchema.safeParse(JSON.parse(content));
-    } catch {
-      return;
+    const parsed = parseProjectImport(content);
+    if (!parsed.ok) {
+      set({
+        storageNotice: { tone: "error", message: parsed.error },
+      });
+      return parsed;
     }
-    if (!parsed.success) return;
+    const state = get();
     const now = nowIso();
     const document = {
-      ...normalizeDocument(parsed.data),
+      ...parsed.document,
       project: {
-        ...parsed.data.project,
+        ...parsed.document.project,
         id: uid("project"),
-        name: parsed.data.project.name || "Imported WarRoom",
+        name: parsed.document.project.name || "Imported WarRoom",
         updatedAt: now,
       },
     };
     const record = projectRecordFromDocument(document, now);
     const index = withProjectRecord(
-      { version: 1, projects: get().projects, recentProjectId: record.id },
+      { version: 1, projects: state.projects, recentProjectId: record.id },
       record,
     );
-    await persistProjectDocument(record.id, document);
-    await persistProjectIndex(index);
+    const persistenceResult = await persistProjectSnapshot(
+      record.id,
+      document,
+      index,
+    );
+    const message = persistenceResult.ok
+      ? `Imported "${document.project.name}".`
+      : `Imported "${document.project.name}", but saving failed: ${persistenceResult.error}`;
     set({
       ...document,
       ...resetUiState(),
+      ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: record.id,
       startMenuOpen: false,
       hydrated: true,
+      saveVersion: state.saveVersion + 1,
+      storageNotice: {
+        tone: persistenceResult.ok ? "success" : "error",
+        message,
+      },
     });
+    return persistenceResult.ok
+      ? { ok: true, projectId: record.id, message }
+      : { ok: false, error: message };
   },
   deleteProject: async (projectId) => {
     const state = get();
@@ -945,19 +1368,31 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           : (state.currentProjectId ?? remaining[0]?.id),
     });
     await deleteRawProjectDocument(projectDocumentKey(projectId), projectId);
-    await persistProjectIndex(index);
+    const persistenceResult = await persistProjectIndex(index);
     if (state.currentProjectId === projectId) {
       set({
         ...cloneStarter(),
         ...resetUiState(),
+        ...persistencePatchForSettledResult(persistenceResult),
         projects: index.projects,
         currentProjectId: undefined,
         startMenuOpen: true,
         hydrated: true,
+        saveVersion: state.saveVersion + 1,
+        storageNotice: persistenceResult.ok
+          ? undefined
+          : { tone: "error", message: persistenceResult.error },
       });
       return;
     }
-    set({ projects: index.projects });
+    set({
+      ...persistencePatchForSettledResult(persistenceResult),
+      projects: index.projects,
+      saveVersion: state.saveVersion + 1,
+      storageNotice: persistenceResult.ok
+        ? undefined
+        : { tone: "error", message: persistenceResult.error },
+    });
   },
   renameProject: async (projectId, patch) => {
     const state = get();
@@ -987,10 +1422,11 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       ],
       recentProjectId: state.currentProjectId,
     });
-    const document =
+    const loaded =
       state.currentProjectId === projectId
-        ? toDocument(state)
+        ? { document: toDocument(state) }
         : await loadProjectDocument(record);
+    const document = loaded.document;
     const nextDocument = {
       ...document,
       project: {
@@ -1001,13 +1437,33 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
         updatedAt: now,
       },
     };
-    await persistProjectDocument(projectId, nextDocument);
-    await persistProjectIndex(index);
+    const persistenceResult = await persistProjectSnapshot(
+      projectId,
+      nextDocument,
+      index,
+    );
+    const persistencePatch = persistencePatchForSettledResult(persistenceResult);
+    const storageNotice = loaded.warning
+      ? { tone: "error" as const, message: loaded.warning }
+      : persistenceResult.ok
+        ? undefined
+        : { tone: "error" as const, message: persistenceResult.error };
     if (state.currentProjectId === projectId) {
-      set({ ...nextDocument, projects: index.projects });
+      set({
+        ...nextDocument,
+        ...persistencePatch,
+        projects: index.projects,
+        saveVersion: state.saveVersion + 1,
+        storageNotice,
+      });
       return;
     }
-    set({ projects: index.projects });
+    set({
+      ...persistencePatch,
+      projects: index.projects,
+      saveVersion: state.saveVersion + 1,
+      storageNotice,
+    });
   },
   returnToStartMenu: () => set({ startMenuOpen: true }),
   setProjectSearch: (value) => set({ projectSearch: value }),
@@ -1119,20 +1575,26 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       selectedNodeId: undefined,
     })),
   openNotebookCategory: (category) =>
-    set(() => ({
-      selectedCategory: category,
-      activeNotebookSurface: category,
+    set(() => {
+      const surface = category === "Design Notes" ? "Frontend" : category;
+      return {
+      selectedCategory: surface,
+      activeNotebookSurface: surface,
       selectedNoteId: undefined,
       selectedNodeId: undefined,
-    })),
+    };
+    }),
   setSelectedCategory: (category) => get().openNotebookCategory(category),
   setActiveNotebookSurface: (surface) =>
-    set(() => ({
-      activeNotebookSurface: surface,
-      selectedCategory: surface === "WarMap" ? get().selectedCategory : surface,
+    set(() => {
+      const nextSurface = surface === "Design Notes" ? "Frontend" : surface;
+      return {
+      activeNotebookSurface: nextSurface,
+      selectedCategory: nextSurface === "WarMap" ? get().selectedCategory : nextSurface,
       selectedNoteId: undefined,
       selectedNodeId: undefined,
-    })),
+    };
+    }),
   setSelectedNote: (id) => set({ selectedNoteId: id }),
   setNoteSearch: (value) => set({ noteSearch: value }),
   setNoteTypeFilter: (value) => set({ noteTypeFilter: value }),
@@ -1178,6 +1640,7 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
       title: input.title,
       body: input.body,
       category: input.category,
+      interfaceFacet: input.interfaceFacet,
       tags: input.tags ?? [],
       type: input.type ?? "Note",
       important: input.important ?? false,
@@ -1905,6 +2368,526 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
         ),
       ),
     ),
+  addFrontendScreen: (input) => {
+    const createdAt = nowIso();
+    const screen: FrontendScreen = {
+      ...frontendBaseRecord({
+        id: uid("fe_screen"),
+        status: input.status,
+        sourceType: input.sourceType,
+        lastUpdatedAt: input.lastUpdatedAt,
+        linkedNodeIds: input.linkedNodeIds,
+        linkedNoteIds: input.linkedNoteIds,
+        linkedTaskIds: input.linkedTaskIds,
+        linkedDecisionIds: input.linkedDecisionIds,
+        evidenceUrl: input.evidenceUrl,
+        notes: input.notes,
+        createdAt,
+      }),
+      name: input.name,
+      route: input.route ?? "",
+      purpose: input.purpose ?? "",
+      flowIds: uniqueIds(input.flowIds ?? []),
+      componentIds: uniqueIds(input.componentIds ?? []),
+      stateIds: uniqueIds(input.stateIds ?? []),
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendScreens: [screen, ...document.frontendScreens] },
+          {
+            type: "Research",
+            title: `Added frontend screen: "${screen.name}"`,
+            description: `${screen.status} / ${screen.route || "No route"}`,
+            relatedObjectId: screen.id,
+          },
+        ),
+      ),
+    );
+    return screen.id;
+  },
+  updateFrontendScreen: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendScreens: document.frontendScreens.map((screen) =>
+              screen.id === id
+                ? {
+                    ...normalizeFrontendLinks(screen, patch),
+                    flowIds: patch.flowIds ? uniqueIds(patch.flowIds) : screen.flowIds,
+                    componentIds: patch.componentIds ? uniqueIds(patch.componentIds) : screen.componentIds,
+                    stateIds: patch.stateIds ? uniqueIds(patch.stateIds) : screen.stateIds,
+                  }
+                : screen,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated frontend screen",
+            description: patch.name ?? patch.status ?? "Screen changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendScreen: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendScreens: document.frontendScreens.filter((screen) => screen.id !== id),
+            frontendComponents: document.frontendComponents.map((component) => ({
+              ...component,
+              screenIds: component.screenIds.filter((screenId) => screenId !== id),
+            })),
+            frontendStates: document.frontendStates.map((stateItem) =>
+              stateItem.screenId === id ? { ...stateItem, screenId: undefined } : stateItem,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted frontend screen",
+            description: "Removed screen definition",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendFlow: (input) => {
+    const createdAt = nowIso();
+    const flow: FrontendFlow = {
+      ...frontendBaseRecord({ id: uid("fe_flow"), ...input, createdAt }),
+      name: input.name,
+      entryScreenId: input.entryScreenId,
+      exitScreenId: input.exitScreenId,
+      trigger: input.trigger ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendFlows: [flow, ...document.frontendFlows] },
+          {
+            type: "Research",
+            title: `Added frontend flow: "${flow.name}"`,
+            description: flow.status,
+            relatedObjectId: flow.id,
+          },
+        ),
+      ),
+    );
+    return flow.id;
+  },
+  updateFrontendFlow: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendFlows: document.frontendFlows.map((flow) =>
+              flow.id === id ? normalizeFrontendLinks(flow, patch) : flow,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated frontend flow",
+            description: patch.name ?? patch.status ?? "Flow changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendFlow: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendFlows: document.frontendFlows.filter((flow) => flow.id !== id),
+            frontendScreens: document.frontendScreens.map((screen) => ({
+              ...screen,
+              flowIds: screen.flowIds.filter((flowId) => flowId !== id),
+            })),
+          },
+          {
+            type: "Research",
+            title: "Deleted frontend flow",
+            description: "Removed flow definition",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendComponent: (input) => {
+    const createdAt = nowIso();
+    const component: FrontendComponent = {
+      ...frontendBaseRecord({ id: uid("fe_component"), ...input, createdAt }),
+      name: input.name,
+      role: input.role ?? "",
+      maturity: input.maturity ?? input.status ?? "Planned",
+      tokenRefs: input.tokenRefs ?? "",
+      behaviorConstraints: input.behaviorConstraints ?? "",
+      accessibilityNeeds: input.accessibilityNeeds ?? "",
+      screenIds: uniqueIds(input.screenIds ?? []),
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendComponents: [component, ...document.frontendComponents] },
+          {
+            type: "Research",
+            title: `Added frontend component: "${component.name}"`,
+            description: component.maturity,
+            relatedObjectId: component.id,
+          },
+        ),
+      ),
+    );
+    return component.id;
+  },
+  updateFrontendComponent: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendComponents: document.frontendComponents.map((component) =>
+              component.id === id
+                ? {
+                    ...normalizeFrontendLinks(component, patch),
+                    screenIds: patch.screenIds ? uniqueIds(patch.screenIds) : component.screenIds,
+                  }
+                : component,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated frontend component",
+            description: patch.name ?? patch.maturity ?? "Component changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendComponent: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendComponents: document.frontendComponents.filter((component) => component.id !== id),
+            frontendScreens: document.frontendScreens.map((screen) => ({
+              ...screen,
+              componentIds: screen.componentIds.filter((componentId) => componentId !== id),
+            })),
+            frontendStates: document.frontendStates.map((stateItem) =>
+              stateItem.componentId === id ? { ...stateItem, componentId: undefined } : stateItem,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Deleted frontend component",
+            description: "Removed component definition",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendState: (input) => {
+    const createdAt = nowIso();
+    const stateItem: FrontendStateDefinition = {
+      ...frontendBaseRecord({ id: uid("fe_state"), ...input, createdAt }),
+      name: input.name,
+      kind: input.kind ?? "Loading",
+      screenId: input.screenId,
+      componentId: input.componentId,
+      expectedBehavior: input.expectedBehavior ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendStates: [stateItem, ...document.frontendStates] },
+          {
+            type: "Research",
+            title: `Added frontend state: "${stateItem.name}"`,
+            description: `${stateItem.kind} / ${stateItem.status}`,
+            relatedObjectId: stateItem.id,
+          },
+        ),
+      ),
+    );
+    return stateItem.id;
+  },
+  updateFrontendState: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendStates: document.frontendStates.map((stateItem) =>
+              stateItem.id === id ? normalizeFrontendLinks(stateItem, patch) : stateItem,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated frontend state",
+            description: patch.name ?? patch.kind ?? "State changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendState: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendStates: document.frontendStates.filter((stateItem) => stateItem.id !== id),
+            frontendScreens: document.frontendScreens.map((screen) => ({
+              ...screen,
+              stateIds: screen.stateIds.filter((stateId) => stateId !== id),
+            })),
+          },
+          {
+            type: "Research",
+            title: "Deleted frontend state",
+            description: "Removed state definition",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendVisualSystemItem: (input) => {
+    const createdAt = nowIso();
+    const item: FrontendVisualSystemItem = {
+      ...frontendBaseRecord({ id: uid("fe_visual"), ...input, createdAt }),
+      name: input.name,
+      kind: input.kind ?? "Token",
+      value: input.value ?? "",
+      usage: input.usage ?? "",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendVisualSystemItems: [item, ...document.frontendVisualSystemItems] },
+          {
+            type: "Research",
+            title: `Added visual-system item: "${item.name}"`,
+            description: `${item.kind} / ${item.status}`,
+            relatedObjectId: item.id,
+          },
+        ),
+      ),
+    );
+    return item.id;
+  },
+  updateFrontendVisualSystemItem: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendVisualSystemItems: document.frontendVisualSystemItems.map((item) =>
+              item.id === id ? normalizeFrontendLinks(item, patch) : item,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated visual-system item",
+            description: patch.name ?? patch.kind ?? "Visual-system item changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendVisualSystemItem: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendVisualSystemItems: document.frontendVisualSystemItems.filter((item) => item.id !== id),
+          },
+          {
+            type: "Research",
+            title: "Deleted visual-system item",
+            description: "Removed visual-system record",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendAccessibilityCheck: (input) => {
+    const createdAt = nowIso();
+    const check: FrontendAccessibilityCheck = {
+      ...frontendBaseRecord({ id: uid("fe_a11y"), status: input.status ?? "Missing", ...input, createdAt }),
+      title: input.title,
+      pattern: input.pattern ?? "General",
+      severity: input.severity ?? "Medium",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendAccessibilityChecks: [check, ...document.frontendAccessibilityChecks] },
+          {
+            type: "Research",
+            title: `Added accessibility check: "${check.title}"`,
+            description: `${check.severity} / ${check.status}`,
+            relatedObjectId: check.id,
+          },
+        ),
+      ),
+    );
+    return check.id;
+  },
+  updateFrontendAccessibilityCheck: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendAccessibilityChecks: document.frontendAccessibilityChecks.map((check) =>
+              check.id === id ? normalizeFrontendLinks(check, patch) : check,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated accessibility check",
+            description: patch.title ?? patch.status ?? "Accessibility check changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendAccessibilityCheck: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendAccessibilityChecks: document.frontendAccessibilityChecks.filter((check) => check.id !== id),
+          },
+          {
+            type: "Research",
+            title: "Deleted accessibility check",
+            description: "Removed frontend accessibility check",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  addFrontendPerformanceSignal: (input) => {
+    const createdAt = nowIso();
+    const signal: FrontendPerformanceSignal = {
+      ...frontendBaseRecord({ id: uid("fe_perf"), ...input, createdAt }),
+      title: input.title,
+      kind: input.kind ?? "Instrumentation",
+      budget: input.budget ?? "",
+      currentValue: input.currentValue ?? "",
+      measurementState: input.measurementState ?? "Assumed",
+    };
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          { ...document, frontendPerformanceSignals: [signal, ...document.frontendPerformanceSignals] },
+          {
+            type: "Research",
+            title: `Added performance signal: "${signal.title}"`,
+            description: `${signal.kind} / ${signal.measurementState}`,
+            relatedObjectId: signal.id,
+          },
+        ),
+      ),
+    );
+    return signal.id;
+  },
+  updateFrontendPerformanceSignal: (id, patch) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendPerformanceSignals: document.frontendPerformanceSignals.map((signal) =>
+              signal.id === id ? normalizeFrontendLinks(signal, patch) : signal,
+            ),
+          },
+          {
+            type: "Research",
+            title: "Updated performance signal",
+            description: patch.title ?? patch.kind ?? "Performance signal changed",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  deleteFrontendPerformanceSignal: (id) =>
+    set((state) =>
+      saveMutation(state, (document) =>
+        appendActivity(
+          {
+            ...document,
+            frontendPerformanceSignals: document.frontendPerformanceSignals.filter((signal) => signal.id !== id),
+          },
+          {
+            type: "Research",
+            title: "Deleted performance signal",
+            description: "Removed frontend performance signal",
+            relatedObjectId: id,
+          },
+        ),
+      ),
+    ),
+  acceptFrontendSuggestion: (suggestion) => {
+    if (suggestion.kind === "screen") {
+      return get().addFrontendScreen({
+        name: suggestion.title,
+        purpose: suggestion.detail,
+        status: suggestion.status,
+        sourceType: suggestion.sourceType,
+        linkedNodeIds: suggestion.linkedNodeIds,
+      });
+    }
+    if (suggestion.kind === "state") {
+      return get().addFrontendState({
+        name: suggestion.title,
+        expectedBehavior: suggestion.detail,
+        status: suggestion.status,
+        sourceType: suggestion.sourceType,
+        linkedNodeIds: suggestion.linkedNodeIds,
+      });
+    }
+    if (suggestion.kind === "accessibility") {
+      return get().addFrontendAccessibilityCheck({
+        title: suggestion.title,
+        pattern: suggestion.title,
+        notes: suggestion.detail,
+        status: suggestion.status,
+        sourceType: suggestion.sourceType,
+        linkedNodeIds: suggestion.linkedNodeIds,
+      });
+    }
+    if (suggestion.kind === "performance") {
+      return get().addFrontendPerformanceSignal({
+        title: suggestion.title,
+        kind: suggestion.title.includes("LCP") ? "LCP" : suggestion.title.includes("INP") ? "INP" : suggestion.title.includes("CLS") ? "CLS" : "Instrumentation",
+        notes: suggestion.detail,
+        status: suggestion.status,
+        sourceType: suggestion.sourceType,
+        linkedNodeIds: suggestion.linkedNodeIds,
+      });
+    }
+    return get().addFrontendVisualSystemItem({
+      name: suggestion.title,
+      kind: "Token",
+      usage: suggestion.detail,
+      status: suggestion.status,
+      sourceType: suggestion.sourceType,
+      linkedNodeIds: suggestion.linkedNodeIds,
+    });
+  },
   addBackendHostingRequirement: (input) => {
     const createdAt = nowIso();
     const requirement: BackendHostingRequirement = {
@@ -2649,6 +3632,76 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
                     updatedAt: nowIso(),
                   }
                 : requirement,
+            ),
+            frontendScreens: document.frontendScreens.map((screen) =>
+              screen.linkedNodeIds.includes(id)
+                ? {
+                    ...screen,
+                    linkedNodeIds: screen.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : screen,
+            ),
+            frontendFlows: document.frontendFlows.map((flow) =>
+              flow.linkedNodeIds.includes(id)
+                ? {
+                    ...flow,
+                    linkedNodeIds: flow.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : flow,
+            ),
+            frontendComponents: document.frontendComponents.map((component) =>
+              component.linkedNodeIds.includes(id)
+                ? {
+                    ...component,
+                    linkedNodeIds: component.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : component,
+            ),
+            frontendStates: document.frontendStates.map((stateItem) =>
+              stateItem.linkedNodeIds.includes(id)
+                ? {
+                    ...stateItem,
+                    linkedNodeIds: stateItem.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : stateItem,
+            ),
+            frontendVisualSystemItems: document.frontendVisualSystemItems.map((item) =>
+              item.linkedNodeIds.includes(id)
+                ? {
+                    ...item,
+                    linkedNodeIds: item.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : item,
+            ),
+            frontendAccessibilityChecks: document.frontendAccessibilityChecks.map((check) =>
+              check.linkedNodeIds.includes(id)
+                ? {
+                    ...check,
+                    linkedNodeIds: check.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : check,
+            ),
+            frontendPerformanceSignals: document.frontendPerformanceSignals.map((signal) =>
+              signal.linkedNodeIds.includes(id)
+                ? {
+                    ...signal,
+                    linkedNodeIds: signal.linkedNodeIds.filter((nodeId) => nodeId !== id),
+                    updatedAt: nowIso(),
+                    lastUpdatedAt: nowIso(),
+                  }
+                : signal,
             ),
             backendHostingRequirements: document.backendHostingRequirements.map((requirement) =>
               requirement.linkedNodeIds.includes(id)

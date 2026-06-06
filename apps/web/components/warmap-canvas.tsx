@@ -397,6 +397,7 @@ export function WarMapCanvas() {
   const redoStack = useWarRoomStore((state) => state.redoStack);
   const canvasRef = useRef<HTMLElement | null>(null);
   const flowRef = useRef<ReactFlowInstance | null>(null);
+  const canvasActiveRef = useRef(false);
   const freehandConnectionRef = useRef<FreehandConnectionDraft>({ active: false, points: [] });
   const [isFreehandConnection, setIsFreehandConnection] = useState(false);
   const [ripplePoints, setRipplePoints] = useState<RipplePoint[]>([]);
@@ -566,6 +567,50 @@ export function WarMapCanvas() {
     }, 0);
   }, [pasteNodes, selectNode, setActiveWarMapView]);
 
+  const fitWarMapView = useCallback(() => {
+    flowRef.current?.fitView({ padding: 0.2, duration: 200 });
+  }, []);
+
+  const toggleSnapMode = useCallback(() => {
+    setIsSnapEnabled((enabled) => !enabled);
+    setSnapGuides([]);
+  }, []);
+
+  const addNodeAtViewportCenter = useCallback(() => {
+    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    const flow = flowRef.current;
+    if (!canvasRect || !flow) {
+      addNode();
+      return;
+    }
+
+    const screenCenter = {
+      x: canvasRect.left + canvasRect.width / 2,
+      y: canvasRect.top + canvasRect.height / 2,
+    };
+    const flowCenter = flow.screenToFlowPosition(screenCenter);
+
+    addNode({ position: { x: Math.round(flowCenter.x), y: Math.round(flowCenter.y) } });
+  }, [addNode]);
+
+  const deleteSelection = useCallback(() => {
+    const selectedNodeIds = new Set([
+      ...rippleSelectedIds,
+      ...nodes.filter((node) => node.selected).map((node) => node.id),
+      ...(selectedNodeId ? [selectedNodeId] : []),
+    ]);
+    const selectedEdgeIds = edges
+      .filter((edge) => edge.selected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target))
+      .map((edge) => edge.id);
+
+    if (!selectedNodeIds.size && !selectedEdgeIds.length) return;
+
+    selectedEdgeIds.forEach((edgeId) => deleteStoreEdge(edgeId));
+    selectedNodeIds.forEach((nodeId) => deleteNode(nodeId));
+    setRippleSelectedIds([]);
+    selectNode(undefined);
+  }, [deleteNode, deleteStoreEdge, edges, nodes, rippleSelectedIds, selectNode, selectedNodeId]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => flowRef.current?.fitView({ padding: 0.2, duration: 180 }), 80);
     return () => window.clearTimeout(timer);
@@ -576,6 +621,25 @@ export function WarMapCanvas() {
     setSnapGuides([]);
     selectNode(undefined);
   }, [activeWarMapViewId, selectNode]);
+
+  useEffect(() => {
+    function updateCanvasActive(event: globalThis.PointerEvent) {
+      const target = event.target;
+      canvasActiveRef.current = target instanceof globalThis.Node && Boolean(canvasRef.current?.contains(target));
+    }
+
+    window.addEventListener("pointerdown", updateCanvasActive, true);
+    return () => window.removeEventListener("pointerdown", updateCanvasActive, true);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("dev-warroom:warmap-fit", fitWarMapView);
+    window.addEventListener("dev-warroom:warmap-toggle-snap", toggleSnapMode);
+    return () => {
+      window.removeEventListener("dev-warroom:warmap-fit", fitWarMapView);
+      window.removeEventListener("dev-warroom:warmap-toggle-snap", toggleSnapMode);
+    };
+  }, [fitWarMapView, toggleSnapMode]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -610,11 +674,35 @@ export function WarMapCanvas() {
         redo();
         return;
       }
+      if (!canvasActiveRef.current || isEditable || event.ctrlKey || event.metaKey || event.altKey) return;
+
+      if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        deleteSelection();
+        return;
+      }
+
+      if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        addNodeAtViewportCenter();
+        return;
+      }
+
+      if (event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        fitWarMapView();
+        return;
+      }
+
+      if (event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        toggleSnapMode();
+      }
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [copySelection, pasteSelection, redo, undo]);
+  }, [addNodeAtViewportCenter, copySelection, deleteSelection, fitWarMapView, pasteSelection, redo, toggleSnapMode, undo]);
 
   useEffect(() => {
     function syncModifier(event: KeyboardEvent) {
@@ -998,23 +1086,6 @@ export function WarMapCanvas() {
     [activeWarMapViewId, addStoreEdge, getSnappedNodePosition, nodeById, setNodePosition, warmapEdges],
   );
 
-  const addNodeAtViewportCenter = useCallback(() => {
-    const canvasRect = canvasRef.current?.getBoundingClientRect();
-    const flow = flowRef.current;
-    if (!canvasRect || !flow) {
-      addNode();
-      return;
-    }
-
-    const screenCenter = {
-      x: canvasRect.left + canvasRect.width / 2,
-      y: canvasRect.top + canvasRect.height / 2,
-    };
-    const flowCenter = flow.screenToFlowPosition(screenCenter);
-
-    addNode({ position: { x: Math.round(flowCenter.x), y: Math.round(flowCenter.y) } });
-  }, [addNode]);
-
   const ripplePath = useMemo(
     () => ripplePoints.map((point) => `${Math.round(point.x)},${Math.round(point.y)}`).join(" "),
     [ripplePoints],
@@ -1073,15 +1144,12 @@ export function WarMapCanvas() {
             <ControlButton onClick={addNodeAtViewportCenter} title="Add node to Overview">
               <Plus size={14} /> Node
             </ControlButton>
-            <ControlButton variant="ghost" onClick={() => flowRef.current?.fitView({ padding: 0.2, duration: 200 })} title="Fit Overview into view">
+            <ControlButton variant="ghost" onClick={fitWarMapView} title="Fit Overview into view">
               <Scan size={14} /> Fit
             </ControlButton>
             <ControlButton
               variant={isSnapEnabled ? "default" : "ghost"}
-              onClick={() => {
-                setIsSnapEnabled((enabled) => !enabled);
-                setSnapGuides([]);
-              }}
+              onClick={toggleSnapMode}
               aria-pressed={isSnapEnabled}
               title={isSnapEnabled ? "Turn snap mode off" : "Turn snap mode on"}
             >

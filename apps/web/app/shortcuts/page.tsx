@@ -2,40 +2,14 @@
 
 import Link from "next/link";
 import { useState } from "react";
-
-const shortcuts = [
-  {
-    keys: "Backspace",
-    where: "WarMap canvas",
-    action: "Delete selected WarMap node"
-  },
-  {
-    keys: "Ctrl/Cmd + K",
-    where: "Workspace",
-    action: "Toggle command palette"
-  },
-  {
-    keys: "Esc",
-    where: "Command palette",
-    action: "Close command palette"
-  }
-];
-
-const commands = [
-  { label: "Add note", description: "Create a blank note in the active notebook category" },
-  { label: "Add task", description: "Create a backlog task" },
-  { label: "Add WarMap node", description: "Place a new node on the Overview canvas" },
-  { label: "Open Notebook focus", description: "Expand notebook into a full workspace" },
-  { label: "Open Planning focus", description: "Expand planning control into workstream mode" },
-  { label: "Show all panels", description: "Bring every hidden workspace panel back" },
-];
+import { commandCatalog, itemsForGroup, shortcutCatalog, shortcutGroups } from "@/lib/shortcut-catalog";
 
 export default function ShortcutsPage() {
   const [activeTab, setActiveTab] = useState<"shortcuts" | "commands">("shortcuts");
 
   return (
     <main className="min-h-screen bg-board-950 px-5 py-8 text-slate-100 sm:px-8">
-      <div className="mx-auto w-full max-w-3xl rounded-xl border border-slate-800 bg-board-900/75 p-5 shadow-2xl sm:p-7">
+      <div className="mx-auto w-full max-w-5xl rounded-xl border border-slate-800 bg-board-900/75 p-5 shadow-2xl sm:p-7">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div>
             <p className="text-[11px] uppercase tracking-wide text-slate-500">Documentation</p>
@@ -64,36 +38,49 @@ export default function ShortcutsPage() {
         </div>
 
         {activeTab === "shortcuts" ? (
-          <div className="overflow-hidden rounded-lg border border-slate-800">
-            <table className="w-full border-collapse text-left">
-              <thead className="bg-board-950/70 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Shortcut</th>
-                  <th className="px-4 py-3 font-medium">Where</th>
-                  <th className="px-4 py-3 font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shortcuts.map((shortcut) => (
-                  <tr key={shortcut.keys} className="border-t border-slate-800 text-sm text-slate-200">
-                    <td className="px-4 py-3">
-                      <kbd className="rounded border border-slate-700 bg-board-950 px-2 py-1 text-xs text-slate-100">{shortcut.keys}</kbd>
-                    </td>
-                    <td className="px-4 py-3 text-slate-400">{shortcut.where}</td>
-                    <td className="px-4 py-3">{shortcut.action}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-4">
+            {shortcutGroups.map((group) => {
+              const shortcuts = itemsForGroup(shortcutCatalog, group);
+              if (!shortcuts.length) return null;
+              return (
+                <section key={group} className="overflow-hidden rounded-lg border border-slate-800">
+                  <div className="border-b border-slate-800 bg-board-950/70 px-4 py-3 text-xs font-medium uppercase text-slate-500">
+                    {group}
+                  </div>
+                  <div className="divide-y divide-slate-800">
+                    {shortcuts.map((shortcut) => (
+                      <div key={`${shortcut.group}-${shortcut.keys}-${shortcut.action}`} className="grid grid-cols-[150px_170px_1fr] gap-3 px-4 py-3 text-sm text-slate-200 max-sm:grid-cols-1">
+                        <kbd className="w-fit rounded border border-slate-700 bg-board-950 px-2 py-1 text-xs text-slate-100">{shortcut.keys}</kbd>
+                        <span className="text-slate-400">{shortcut.where}</span>
+                        <span>{shortcut.action}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         ) : (
-          <div className="overflow-hidden rounded-lg border border-slate-800">
-            {commands.map((command) => (
-              <div key={command.label} className="border-t border-slate-800 px-4 py-3 first:border-t-0">
-                <div className="text-sm font-medium text-slate-100">{command.label}</div>
-                <div className="mt-1 text-xs text-slate-500">{command.description}</div>
-              </div>
-            ))}
+          <div className="grid gap-4 lg:grid-cols-2">
+            {shortcutGroups.map((group) => {
+              const commands = itemsForGroup(commandCatalog, group);
+              if (!commands.length) return null;
+              return (
+                <section key={group} className="overflow-hidden rounded-lg border border-slate-800">
+                  <div className="border-b border-slate-800 bg-board-950/70 px-4 py-3 text-xs font-medium uppercase text-slate-500">
+                    {group}
+                  </div>
+                  <div className="divide-y divide-slate-800">
+                    {commands.map((command) => (
+                      <div key={command.id} className="px-4 py-3">
+                        <div className="text-sm font-medium text-slate-100">{command.label}</div>
+                        <div className="mt-1 text-xs text-slate-500">{command.description}</div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         )}
       </div>

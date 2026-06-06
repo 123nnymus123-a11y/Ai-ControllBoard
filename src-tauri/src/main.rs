@@ -32,10 +32,16 @@ fn project_index_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir.join(PROJECT_INDEX_FILE_NAME))
 }
 
-fn project_document_path(app: &AppHandle, project_id: &str) -> Result<PathBuf, String> {
+fn validate_project_id(project_id: &str) -> Result<(), String> {
     if project_id.contains('/') || project_id.contains('\\') || project_id.contains("..") {
         return Err("invalid project id".to_string());
     }
+
+    Ok(())
+}
+
+fn project_document_path(app: &AppHandle, project_id: &str) -> Result<PathBuf, String> {
+    validate_project_id(project_id)?;
 
     let app_data_dir = app
         .path()
@@ -134,4 +140,23 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_project_id;
+
+    #[test]
+    fn rejects_project_ids_with_path_separators_and_parent_segments() {
+        for project_id in ["project/one", "project\\one", "../project", "project..backup"] {
+            assert_eq!(validate_project_id(project_id), Err("invalid project id".to_string()));
+        }
+    }
+
+    #[test]
+    fn accepts_normal_generated_project_ids() {
+        for project_id in ["project_abc123", "project-2026-05-27", "project_01JWF8F8T8H4"] {
+            assert!(validate_project_id(project_id).is_ok());
+        }
+    }
 }

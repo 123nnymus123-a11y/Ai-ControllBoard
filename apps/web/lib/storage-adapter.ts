@@ -66,7 +66,7 @@ export async function loadRawProjectIndex(
     }
   } catch (error) {
     console.error("Failed to load project index", error);
-    return null;
+    throw error;
   }
 
   return readBrowserStorage(storageKey);
@@ -105,7 +105,7 @@ export async function loadRawProjectDocument(
     }
   } catch (error) {
     console.error("Failed to load project document", error);
-    return null;
+    throw error;
   }
 
   return readBrowserStorage(storageKey);

@@ -34,6 +34,7 @@ export function StartMenu() {
   const renameProject = useWarRoomStore((state) => state.renameProject);
   const importProjectFromJson = useWarRoomStore((state) => state.importProjectFromJson);
   const exportDocument = useWarRoomStore((state) => state.exportDocument);
+  const storageNotice = useWarRoomStore((state) => state.storageNotice);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -109,16 +110,33 @@ export function StartMenu() {
             <div className="text-[11px] uppercase text-slate-500">AI Control Board</div>
             <h1 className="mt-1 text-2xl font-semibold tracking-normal">WarRoom Projects</h1>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ControlButton onClick={() => recentProject && openProject(recentProject.id)} disabled={!recentProject}>
-              <FolderOpen size={16} /> Open recent
-            </ControlButton>
-            <ControlButton variant="ghost" onClick={() => fileInputRef.current?.click()}>
-              <FileUp size={16} /> Import JSON
-            </ControlButton>
-            <ControlButton variant="ghost" onClick={exportCurrentProject} disabled={!currentProjectId}>
-              <Download size={16} /> Export current
-            </ControlButton>
+          <div className="flex flex-col items-start gap-2 lg:items-end">
+            <div className="flex flex-wrap items-center gap-2">
+              <ControlButton onClick={() => recentProject && openProject(recentProject.id)} disabled={!recentProject}>
+                <FolderOpen size={16} /> Open recent
+              </ControlButton>
+              <ControlButton variant="ghost" onClick={() => fileInputRef.current?.click()}>
+                <FileUp size={16} /> Import JSON
+              </ControlButton>
+              <ControlButton variant="ghost" onClick={exportCurrentProject} disabled={!currentProjectId}>
+                <Download size={16} /> Export current
+              </ControlButton>
+            </div>
+            {storageNotice && (
+              <div
+                className={cn(
+                  "max-w-[560px] rounded border px-3 py-2 text-xs",
+                  storageNotice.tone === "error" &&
+                    "border-red-400/40 bg-red-400/10 text-red-100",
+                  storageNotice.tone === "success" &&
+                    "border-emerald-300/30 bg-emerald-300/10 text-emerald-100",
+                  storageNotice.tone === "info" &&
+                    "border-slate-600/60 bg-board-950/80 text-slate-300",
+                )}
+              >
+                {storageNotice.message}
+              </div>
+            )}
           </div>
         </div>
       </div>

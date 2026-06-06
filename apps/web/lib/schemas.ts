@@ -24,6 +24,12 @@ import {
   defaultWorkspaceLayout,
   defaultWarMapViews,
   decisionStatuses,
+  frontendPerformanceKinds,
+  frontendSourceTypes,
+  frontendStateKinds,
+  frontendStatuses,
+  frontendVisualSystemKinds,
+  interfaceFacets,
   nodeDetailModes,
   nodeStatuses,
   nodeShapes,
@@ -64,6 +70,7 @@ export const noteSchema = z.object({
   title: z.string(),
   body: z.string(),
   category: z.enum(noteCategories),
+  interfaceFacet: z.enum(interfaceFacets).optional(),
   tags: z.array(z.string()),
   type: z.enum(captureTypes),
   important: z.boolean(),
@@ -296,6 +303,76 @@ export const apiResearchItemSchema = z.object({
   updatedAt: timestamp,
 });
 
+const frontendBaseRecordSchema = z.object({
+  id: z.string(),
+  status: z.enum(frontendStatuses).default("Planned"),
+  sourceType: z.enum(frontendSourceTypes).default("Manual"),
+  lastUpdatedAt: timestamp,
+  linkedNodeIds: z.array(z.string()).default([]),
+  linkedNoteIds: z.array(z.string()).default([]),
+  linkedTaskIds: z.array(z.string()).default([]),
+  linkedDecisionIds: z.array(z.string()).default([]),
+  evidenceUrl: z.string().optional(),
+  notes: z.string().default(""),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+
+export const frontendScreenSchema = frontendBaseRecordSchema.extend({
+  name: z.string(),
+  route: z.string().default(""),
+  purpose: z.string().default(""),
+  flowIds: z.array(z.string()).default([]),
+  componentIds: z.array(z.string()).default([]),
+  stateIds: z.array(z.string()).default([]),
+});
+
+export const frontendFlowSchema = frontendBaseRecordSchema.extend({
+  name: z.string(),
+  entryScreenId: z.string().optional(),
+  exitScreenId: z.string().optional(),
+  trigger: z.string().default(""),
+});
+
+export const frontendComponentSchema = frontendBaseRecordSchema.extend({
+  name: z.string(),
+  role: z.string().default(""),
+  maturity: z.enum(frontendStatuses).default("Planned"),
+  tokenRefs: z.string().default(""),
+  behaviorConstraints: z.string().default(""),
+  accessibilityNeeds: z.string().default(""),
+  screenIds: z.array(z.string()).default([]),
+});
+
+export const frontendStateSchema = frontendBaseRecordSchema.extend({
+  name: z.string(),
+  kind: z.enum(frontendStateKinds).default("Loading"),
+  screenId: z.string().optional(),
+  componentId: z.string().optional(),
+  expectedBehavior: z.string().default(""),
+});
+
+export const frontendVisualSystemItemSchema = frontendBaseRecordSchema.extend({
+  name: z.string(),
+  kind: z.enum(frontendVisualSystemKinds).default("Token"),
+  value: z.string().default(""),
+  usage: z.string().default(""),
+});
+
+export const frontendAccessibilityCheckSchema = frontendBaseRecordSchema.extend({
+  title: z.string(),
+  pattern: z.string().default("General"),
+  severity: z.enum(backendSeverities).default("Medium"),
+});
+
+export const frontendPerformanceSignalSchema = frontendBaseRecordSchema.extend({
+  title: z.string(),
+  kind: z.enum(frontendPerformanceKinds).default("Instrumentation"),
+  budget: z.string().default(""),
+  currentValue: z.string().default(""),
+  measurementState: z.enum(["Assumed", "Local", "Telemetry"]).default("Assumed"),
+});
+
 const backendBaseRecordSchema = z.object({
   id: z.string(),
   status: z.enum(backendStatuses).default("Planned"),
@@ -429,6 +506,13 @@ export const documentSchema = z.object({
   decisions: z.array(decisionSchema),
   apiRequirements: z.array(apiRequirementSchema).default([]),
   apiResearchItems: z.array(apiResearchItemSchema).default([]),
+  frontendScreens: z.array(frontendScreenSchema).default([]),
+  frontendFlows: z.array(frontendFlowSchema).default([]),
+  frontendComponents: z.array(frontendComponentSchema).default([]),
+  frontendStates: z.array(frontendStateSchema).default([]),
+  frontendVisualSystemItems: z.array(frontendVisualSystemItemSchema).default([]),
+  frontendAccessibilityChecks: z.array(frontendAccessibilityCheckSchema).default([]),
+  frontendPerformanceSignals: z.array(frontendPerformanceSignalSchema).default([]),
   backendHostingRequirements: z.array(backendHostingRequirementSchema).default([]),
   backendProviderEstimates: z.array(backendProviderEstimateSchema).default([]),
   backendSecurityChecks: z.array(backendSecurityCheckSchema).default([]),

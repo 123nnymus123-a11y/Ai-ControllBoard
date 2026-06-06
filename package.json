@@ -9,7 +9,8 @@
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "typecheck": "pnpm --filter web typecheck",
-    "lint": "pnpm --filter web lint"
+    "lint": "pnpm --filter web lint",
+    "test": "pnpm --filter web test"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

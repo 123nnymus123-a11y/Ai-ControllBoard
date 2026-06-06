@@ -13,6 +13,10 @@ export const noteCategories = [
   "Version History",
 ] as const;
 
+export const visibleNoteCategories = noteCategories.filter(
+  (category) => category !== "Design Notes",
+) as Exclude<(typeof noteCategories)[number], "Design Notes">[];
+
 export const captureTypes = [
   "Note",
   "Task",
@@ -90,6 +94,54 @@ export const backendStatuses = [
   "Implemented",
   "Verified",
   "Blocked",
+] as const;
+export const frontendStatuses = backendStatuses;
+export const frontendSourceTypes = [
+  "Manual",
+  "Inferred",
+  "Linked note",
+  "Linked decision",
+  "AI-generated",
+  "Live",
+] as const;
+export const interfaceFacets = [
+  "Screen",
+  "Flow",
+  "Component",
+  "Interaction",
+  "Visual system",
+  "Token",
+  "Accessibility",
+  "Content",
+  "State",
+  "Implementation",
+  "Question",
+] as const;
+export const frontendStateKinds = [
+  "Loading",
+  "Empty",
+  "Error",
+  "Success",
+  "Blocked",
+  "Permission-limited",
+  "Destructive",
+  "Edge case",
+] as const;
+export const frontendVisualSystemKinds = [
+  "Token",
+  "Typography",
+  "Spacing",
+  "Color semantics",
+  "Radius",
+  "Elevation",
+  "Motion",
+] as const;
+export const frontendPerformanceKinds = [
+  "LCP",
+  "INP",
+  "CLS",
+  "Bundle",
+  "Instrumentation",
 ] as const;
 export const backendEnvironments = [
   "Local",
@@ -208,6 +260,14 @@ export type ApiReviewCadence = (typeof apiReviewCadences)[number];
 export type ApiSignalKind = (typeof apiSignalKinds)[number];
 export type BackendSourceType = (typeof backendSourceTypes)[number];
 export type BackendStatus = (typeof backendStatuses)[number];
+export type FrontendStatus = (typeof frontendStatuses)[number];
+export type FrontendSourceType = (typeof frontendSourceTypes)[number];
+export type InterfaceFacet = (typeof interfaceFacets)[number];
+export type FrontendStateKind = (typeof frontendStateKinds)[number];
+export type FrontendVisualSystemKind =
+  (typeof frontendVisualSystemKinds)[number];
+export type FrontendPerformanceKind =
+  (typeof frontendPerformanceKinds)[number];
 export type BackendEnvironment = (typeof backendEnvironments)[number];
 export type BackendSeverity = (typeof backendSeverities)[number];
 export type BackendRequirementGroup =
@@ -335,6 +395,7 @@ export type Note = {
   title: string;
   body: string;
   category: NoteCategory;
+  interfaceFacet?: InterfaceFacet;
   tags: string[];
   type: CaptureType;
   important: boolean;
@@ -602,6 +663,93 @@ export type BackendSuggestion = {
   linkedNodeIds: string[];
 };
 
+export type FrontendRecordBase = {
+  id: string;
+  status: FrontendStatus;
+  sourceType: FrontendSourceType;
+  lastUpdatedAt: string;
+  linkedNodeIds: string[];
+  linkedNoteIds: string[];
+  linkedTaskIds: string[];
+  linkedDecisionIds: string[];
+  evidenceUrl?: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type FrontendScreen = FrontendRecordBase & {
+  name: string;
+  route: string;
+  purpose: string;
+  flowIds: string[];
+  componentIds: string[];
+  stateIds: string[];
+};
+
+export type FrontendFlow = FrontendRecordBase & {
+  name: string;
+  entryScreenId?: string;
+  exitScreenId?: string;
+  trigger: string;
+};
+
+export type FrontendComponent = FrontendRecordBase & {
+  name: string;
+  role: string;
+  maturity: FrontendStatus;
+  tokenRefs: string;
+  behaviorConstraints: string;
+  accessibilityNeeds: string;
+  screenIds: string[];
+};
+
+export type FrontendStateDefinition = FrontendRecordBase & {
+  name: string;
+  kind: FrontendStateKind;
+  screenId?: string;
+  componentId?: string;
+  expectedBehavior: string;
+};
+
+export type FrontendVisualSystemItem = FrontendRecordBase & {
+  name: string;
+  kind: FrontendVisualSystemKind;
+  value: string;
+  usage: string;
+};
+
+export type FrontendAccessibilityCheck = FrontendRecordBase & {
+  title: string;
+  pattern: string;
+  severity: BackendSeverity;
+};
+
+export type FrontendPerformanceSignal = FrontendRecordBase & {
+  title: string;
+  kind: FrontendPerformanceKind;
+  budget: string;
+  currentValue: string;
+  measurementState: "Assumed" | "Local" | "Telemetry";
+};
+
+export type FrontendSuggestionKind =
+  | "screen"
+  | "state"
+  | "accessibility"
+  | "visual"
+  | "performance";
+
+export type FrontendSuggestion = {
+  id: string;
+  kind: FrontendSuggestionKind;
+  title: string;
+  detail: string;
+  status: FrontendStatus;
+  sourceType: FrontendSourceType;
+  linkedNodeIds: string[];
+};
+
 export type ActivityEvent = {
   id: string;
   type: Exclude<ActivityFilter, "All">;
@@ -632,6 +780,13 @@ export type WarRoomDocument = {
   decisions: Decision[];
   apiRequirements: ApiRequirement[];
   apiResearchItems: ApiResearchItem[];
+  frontendScreens: FrontendScreen[];
+  frontendFlows: FrontendFlow[];
+  frontendComponents: FrontendComponent[];
+  frontendStates: FrontendStateDefinition[];
+  frontendVisualSystemItems: FrontendVisualSystemItem[];
+  frontendAccessibilityChecks: FrontendAccessibilityCheck[];
+  frontendPerformanceSignals: FrontendPerformanceSignal[];
   backendHostingRequirements: BackendHostingRequirement[];
   backendProviderEstimates: BackendProviderEstimate[];
   backendSecurityChecks: BackendSecurityCheck[];

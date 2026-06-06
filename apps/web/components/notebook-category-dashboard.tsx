@@ -52,6 +52,11 @@ import {
   backendStatuses,
   backendStorageKinds,
   backendUsageSnapshotKinds,
+  frontendPerformanceKinds,
+  frontendSourceTypes,
+  frontendStateKinds,
+  frontendStatuses,
+  frontendVisualSystemKinds,
   priorities,
   type ApiAuthType,
   type ApiEnvironmentName,
@@ -79,6 +84,16 @@ import {
   type BackendSuggestion,
   type BackendUsageSnapshot,
   type BackendUsageSnapshotKind,
+  type FrontendAccessibilityCheck,
+  type FrontendComponent,
+  type FrontendFlow,
+  type FrontendPerformanceSignal,
+  type FrontendScreen,
+  type FrontendSourceType,
+  type FrontendStateDefinition,
+  type FrontendStatus,
+  type FrontendSuggestion,
+  type FrontendVisualSystemItem,
   type Note,
   type NoteCategory,
   type Priority,
@@ -156,8 +171,12 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
   const nodes = useWarRoomStore((state) => state.nodes);
   const addTask = useWarRoomStore((state) => state.addTask);
   const addDecision = useWarRoomStore((state) => state.addDecision);
-  const categoryNotes = notes.filter((note) => note.category === category);
-  const categoryTasks = tasks.filter((task) => task.category === category || task.category === category.replace(" Notes", ""));
+  const categoryNotes = notes.filter((note) => noteMatchesDashboardCategory(note, category));
+  const categoryTasks = tasks.filter((task) =>
+    category === "Frontend"
+      ? task.category === "Frontend" || task.category === "Design"
+      : task.category === category || task.category === category.replace(" Notes", ""),
+  );
   const linkedNodeIds = new Set(categoryNotes.flatMap((note) => note.linkedNodeIds));
   const linkedNodes = nodes.filter((node) => linkedNodeIds.has(node.id) || node.targetCategory === category);
   const recentActivities = activities
@@ -171,6 +190,17 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
   if (category === "Backend") {
     return (
       <BackendDashboard
+        notes={notes}
+        tasks={tasks}
+        decisions={decisions}
+        nodes={nodes}
+      />
+    );
+  }
+
+  if (category === "Frontend") {
+    return (
+      <FrontendDashboard
         notes={notes}
         tasks={tasks}
         decisions={decisions}
@@ -229,6 +259,580 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
           </DashboardPanel>
         </aside>
       </div>
+  );
+}
+
+type FrontendDashboardTab = "overview" | "screens" | "components" | "states" | "design" | "quality";
+
+const frontendTabs: Array<{ id: FrontendDashboardTab; label: string; icon: ReactNode }> = [
+  { id: "overview", label: "Overview", icon: <Gauge size={14} /> },
+  { id: "screens", label: "Screens & Flows", icon: <Table2 size={14} /> },
+  { id: "components", label: "Components", icon: <Server size={14} /> },
+  { id: "states", label: "States & Behavior", icon: <GitBranch size={14} /> },
+  { id: "design", label: "Design System", icon: <Lightbulb size={14} /> },
+  { id: "quality", label: "Quality & Handoff", icon: <ShieldCheck size={14} /> },
+];
+
+const coreVisualSystemKinds = ["Typography", "Spacing", "Color semantics", "Radius", "Motion"] as const;
+
+function FrontendDashboard({
+  notes,
+  tasks,
+  decisions,
+  nodes,
+}: {
+  notes: Note[];
+  tasks: Task[];
+  decisions: Decision[];
+  nodes: WarMapNode[];
+}) {
+  const [activeTab, setActiveTab] = useState<FrontendDashboardTab>("overview");
+  const screens = useWarRoomStore((state) => state.frontendScreens);
+  const flows = useWarRoomStore((state) => state.frontendFlows);
+  const components = useWarRoomStore((state) => state.frontendComponents);
+  const states = useWarRoomStore((state) => state.frontendStates);
+  const visualItems = useWarRoomStore((state) => state.frontendVisualSystemItems);
+  const a11yChecks = useWarRoomStore((state) => state.frontendAccessibilityChecks);
+  const performanceSignals = useWarRoomStore((state) => state.frontendPerformanceSignals);
+  const addScreen = useWarRoomStore((state) => state.addFrontendScreen);
+  const updateScreen = useWarRoomStore((state) => state.updateFrontendScreen);
+  const deleteScreen = useWarRoomStore((state) => state.deleteFrontendScreen);
+  const addFlow = useWarRoomStore((state) => state.addFrontendFlow);
+  const updateFlow = useWarRoomStore((state) => state.updateFrontendFlow);
+  const deleteFlow = useWarRoomStore((state) => state.deleteFrontendFlow);
+  const addComponent = useWarRoomStore((state) => state.addFrontendComponent);
+  const updateComponent = useWarRoomStore((state) => state.updateFrontendComponent);
+  const deleteComponent = useWarRoomStore((state) => state.deleteFrontendComponent);
+  const addState = useWarRoomStore((state) => state.addFrontendState);
+  const updateState = useWarRoomStore((state) => state.updateFrontendState);
+  const deleteState = useWarRoomStore((state) => state.deleteFrontendState);
+  const addVisualItem = useWarRoomStore((state) => state.addFrontendVisualSystemItem);
+  const updateVisualItem = useWarRoomStore((state) => state.updateFrontendVisualSystemItem);
+  const deleteVisualItem = useWarRoomStore((state) => state.deleteFrontendVisualSystemItem);
+  const addA11yCheck = useWarRoomStore((state) => state.addFrontendAccessibilityCheck);
+  const updateA11yCheck = useWarRoomStore((state) => state.updateFrontendAccessibilityCheck);
+  const deleteA11yCheck = useWarRoomStore((state) => state.deleteFrontendAccessibilityCheck);
+  const addPerformanceSignal = useWarRoomStore((state) => state.addFrontendPerformanceSignal);
+  const updatePerformanceSignal = useWarRoomStore((state) => state.updateFrontendPerformanceSignal);
+  const deletePerformanceSignal = useWarRoomStore((state) => state.deleteFrontendPerformanceSignal);
+  const acceptSuggestion = useWarRoomStore((state) => state.acceptFrontendSuggestion);
+
+  const frontendNodes = useMemo(() => frontendRelevantNodes(nodes), [nodes]);
+  const frontendNotes = notes.filter((note) => note.category === "Frontend" || note.category === "Design Notes");
+  const frontendTasks = tasks.filter((task) => task.category === "Frontend" || task.category === "Design");
+  const frontendDecisions = decisions.filter((decision) =>
+    decision.linkedNodeId ? frontendNodes.some((node) => node.id === decision.linkedNodeId) : decision.linkedNoteIds.some((noteId) => frontendNotes.some((note) => note.id === noteId)),
+  );
+  const readiness = frontendReadiness(screens, components, states, visualItems, a11yChecks, performanceSignals);
+  const suggestions = useMemo(
+    () => inferFrontendSuggestions(frontendNodes, screens, states, visualItems, a11yChecks, performanceSignals),
+    [a11yChecks, frontendNodes, performanceSignals, screens, states, visualItems],
+  );
+  const stateCoverage = stateCoverageSummary(screens, states);
+  const visualSummary = visualSystemSummary(visualItems);
+  const handoffReady = frontendTasks.filter((task) => task.agentReady).length;
+  const a11yBlockers = a11yChecks.filter((check) => check.status === "Blocked" || check.status === "Missing").length;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <section className="mb-3 grid grid-cols-6 gap-3 max-2xl:grid-cols-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        <FrontendMetric label="Interface readiness" value={`${readiness.percent}%`} source="Inferred" tone="cyan" />
+        <FrontendMetric label="Screens covered" value={`${screens.length}/${Math.max(frontendNodes.length, screens.length) || 1}`} source={screens.length ? "Manual" : "Inferred"} tone="green" />
+        <FrontendMetric label="State coverage" value={`${stateCoverage.percent}%`} source={states.length ? "Manual" : "Inferred"} tone="amber" />
+        <FrontendMetric label="A11y blockers" value={a11yBlockers} source={a11yChecks.length ? "Manual" : "Inferred"} tone="violet" />
+        <FrontendMetric label="Visual system" value={visualSummary.label} source={visualSummary.sourceType} tone="cyan" />
+        <FrontendMetric label="AI handoff ready" value={handoffReady} source={frontendTasks.length ? "Manual" : "Inferred"} tone="green" />
+      </section>
+
+      <div className="mb-3 flex flex-wrap gap-1">
+        {frontendTabs.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={cn(
+              "inline-flex h-9 items-center gap-2 rounded border px-3 text-xs",
+              activeTab === tab.id
+                ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-100"
+                : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
+            )}
+          >
+            {tab.icon}
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "overview" && (
+        <FrontendOverviewTab
+          nodes={frontendNodes}
+          notes={frontendNotes}
+          tasks={frontendTasks}
+          decisions={frontendDecisions}
+          screens={screens}
+          components={components}
+          states={states}
+          blockers={a11yChecks.filter((check) => check.status === "Blocked" || check.status === "Missing")}
+          suggestions={suggestions}
+          readiness={readiness}
+          onAcceptSuggestion={acceptSuggestion}
+        />
+      )}
+      {activeTab === "screens" && (
+        <FrontendScreensTab
+          screens={screens}
+          flows={flows}
+          components={components}
+          states={states}
+          nodes={frontendNodes}
+          onAddScreen={() => addScreen({ name: "New screen", status: "Planned" })}
+          onUpdateScreen={updateScreen}
+          onDeleteScreen={deleteScreen}
+          onAddFlow={() => addFlow({ name: "New flow", status: "Planned" })}
+          onUpdateFlow={updateFlow}
+          onDeleteFlow={deleteFlow}
+        />
+      )}
+      {activeTab === "components" && (
+        <FrontendComponentsTab
+          components={components}
+          screens={screens}
+          nodes={frontendNodes}
+          onAdd={() => addComponent({ name: "New component", status: "Planned" })}
+          onUpdate={updateComponent}
+          onDelete={deleteComponent}
+        />
+      )}
+      {activeTab === "states" && (
+        <FrontendStatesTab
+          states={states}
+          screens={screens}
+          components={components}
+          nodes={frontendNodes}
+          onAdd={() => addState({ name: "Loading state", kind: "Loading", status: "Missing" })}
+          onUpdate={updateState}
+          onDelete={deleteState}
+        />
+      )}
+      {activeTab === "design" && (
+        <FrontendDesignSystemTab
+          visualItems={visualItems}
+          notes={frontendNotes}
+          nodes={frontendNodes}
+          onAdd={() => addVisualItem({ name: "Design token", kind: "Token", status: "Planned" })}
+          onUpdate={updateVisualItem}
+          onDelete={deleteVisualItem}
+        />
+      )}
+      {activeTab === "quality" && (
+        <FrontendQualityTab
+          checks={a11yChecks}
+          signals={performanceSignals}
+          tasks={frontendTasks}
+          nodes={frontendNodes}
+          onAddCheck={() => addA11yCheck({ title: "Keyboard navigation", pattern: "Tabs / toolbar", status: "Missing" })}
+          onUpdateCheck={updateA11yCheck}
+          onDeleteCheck={deleteA11yCheck}
+          onAddSignal={() => addPerformanceSignal({ title: "Core Web Vitals budget", kind: "Instrumentation", status: "Missing" })}
+          onUpdateSignal={updatePerformanceSignal}
+          onDeleteSignal={deletePerformanceSignal}
+        />
+      )}
+    </div>
+  );
+}
+
+function FrontendOverviewTab({
+  nodes,
+  notes,
+  tasks,
+  decisions,
+  screens,
+  components,
+  states,
+  blockers,
+  suggestions,
+  readiness,
+  onAcceptSuggestion,
+}: {
+  nodes: WarMapNode[];
+  notes: Note[];
+  tasks: Task[];
+  decisions: Decision[];
+  screens: FrontendScreen[];
+  components: FrontendComponent[];
+  states: FrontendStateDefinition[];
+  blockers: FrontendAccessibilityCheck[];
+  suggestions: FrontendSuggestion[];
+  readiness: { percent: number; completed: number; total: number };
+  onAcceptSuggestion: (suggestion: FrontendSuggestion) => void;
+}) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="space-y-3">
+        <DashboardPanel title="Screen Inventory" icon={<Gauge size={14} />}>
+          <div className="grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)]">
+            <div className="rounded border border-slate-800 bg-board-950/70 p-3">
+              <div className="text-[11px] uppercase text-slate-500">Interface checklist</div>
+              <div className="mt-2 text-3xl font-semibold text-slate-100">{readiness.percent}%</div>
+              <div className="mt-1 text-xs text-slate-500">{readiness.completed} of {readiness.total} signals ready</div>
+              <SourceBadge source="Inferred" className="mt-3" />
+            </div>
+            <div className="grid gap-2 md:grid-cols-2">
+              {(screens.length ? screens : nodes.slice(0, 6).map((node) => virtualScreenFromNode(node))).map((screen) => (
+                <div key={screen.id} className="rounded border border-slate-800 bg-board-950/70 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="truncate text-sm font-medium text-slate-200">{screen.name}</div>
+                    <FrontendStatusPill status={screen.status} />
+                  </div>
+                  <div className="mt-1 truncate text-xs text-slate-500">{screen.route || screen.purpose || "Screen intent not described"}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </DashboardPanel>
+        <DashboardPanel title="WarMap Frontend Suggestions" icon={<Wand2 size={14} />}>
+          {!suggestions.length ? (
+            <EmptyState title="No frontend suggestions" body="Frontend and design map nodes will surface interface requirements here." />
+          ) : (
+            <div className="grid gap-2 md:grid-cols-2">
+              {suggestions.map((suggestion) => (
+                <article key={suggestion.id} className="rounded border border-slate-800 bg-board-950/70 p-3">
+                  <div className="mb-2 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-100">{suggestion.title}</div>
+                      <div className="mt-1 text-[10px] uppercase text-slate-600">{suggestion.kind}</div>
+                    </div>
+                    <ControlButton onClick={() => onAcceptSuggestion(suggestion)} className="h-8 px-2 text-xs"><Plus size={12} /> Add</ControlButton>
+                  </div>
+                  <p className="text-xs leading-5 text-slate-500">{suggestion.detail}</p>
+                  <SourceBadge source={suggestion.sourceType} className="mt-2" />
+                </article>
+              ))}
+            </div>
+          )}
+        </DashboardPanel>
+      </section>
+      <aside className="space-y-3">
+        <DashboardPanel title="Open Interface Blockers" icon={<AlertTriangle size={14} />}>
+          <ItemList empty="No missing or blocked accessibility checks" items={blockers.slice(0, 6).map((item) => ({ id: item.id, title: item.title, meta: `${item.severity} / ${item.status}` }))} />
+        </DashboardPanel>
+        <DashboardPanel title="Linked Frontend Nodes" icon={<GitBranch size={14} />}>
+          <ItemList empty="No frontend or design nodes yet" items={nodes.slice(0, 8).map((node) => ({ id: node.id, title: node.title, meta: node.category }))} />
+        </DashboardPanel>
+        <DashboardPanel title="Recent Interface Work" icon={<Clock3 size={14} />}>
+          <ItemList
+            empty="No frontend notes, tasks, or decisions"
+            items={[
+              ...notes.slice(0, 3).map((note) => ({ id: note.id, title: note.title, meta: `${note.interfaceFacet ?? note.category} / ${formatDate(note.updatedAt)}` })),
+              ...tasks.slice(0, 3).map((task) => ({ id: task.id, title: task.title, meta: `${task.priority} / ${task.status}` })),
+              ...decisions.slice(0, 2).map((decision) => ({ id: decision.id, title: decision.title, meta: `Decision / ${decision.status}` })),
+            ]}
+          />
+        </DashboardPanel>
+        <DashboardPanel title="Reuse Snapshot" icon={<Table2 size={14} />}>
+          <div className="grid gap-2">
+            <SmallStat label="Screens" value={`${screens.length}`} />
+            <SmallStat label="Components" value={`${components.length}`} />
+            <SmallStat label="States" value={`${states.length}`} />
+          </div>
+        </DashboardPanel>
+      </aside>
+    </div>
+  );
+}
+
+function FrontendScreensTab({
+  screens,
+  flows,
+  components,
+  states,
+  nodes,
+  onAddScreen,
+  onUpdateScreen,
+  onDeleteScreen,
+  onAddFlow,
+  onUpdateFlow,
+  onDeleteFlow,
+}: {
+  screens: FrontendScreen[];
+  flows: FrontendFlow[];
+  components: FrontendComponent[];
+  states: FrontendStateDefinition[];
+  nodes: WarMapNode[];
+  onAddScreen: () => void;
+  onUpdateScreen: (id: string, patch: Partial<FrontendScreen>) => void;
+  onDeleteScreen: (id: string) => void;
+  onAddFlow: () => void;
+  onUpdateFlow: (id: string, patch: Partial<FrontendFlow>) => void;
+  onDeleteFlow: (id: string) => void;
+}) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <DashboardPanel title="Screens" icon={<Table2 size={14} />} actionLabel="Screen" onAction={onAddScreen}>
+        {!screens.length ? (
+          <EmptyState title="No screens tracked" body="Add screen definitions with route, purpose, flows, components, and required states." />
+        ) : (
+          <div className="space-y-2">
+            {screens.map((screen) => (
+              <FrontendScreenRow key={screen.id} screen={screen} flows={flows} components={components} states={states} nodes={nodes} onUpdate={onUpdateScreen} onDelete={onDeleteScreen} />
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+      <DashboardPanel title="Flows" icon={<GitBranch size={14} />} actionLabel="Flow" onAction={onAddFlow}>
+        {!flows.length ? (
+          <EmptyState title="No flows tracked" body="Describe how users enter, move through, and leave screens." />
+        ) : (
+          <div className="space-y-2">
+            {flows.map((flow) => (
+              <FrontendFlowRow key={flow.id} flow={flow} screens={screens} nodes={nodes} onUpdate={onUpdateFlow} onDelete={onDeleteFlow} />
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+    </div>
+  );
+}
+
+function FrontendScreenRow({
+  screen,
+  flows,
+  components,
+  states,
+  nodes,
+  onUpdate,
+  onDelete,
+}: {
+  screen: FrontendScreen;
+  flows: FrontendFlow[];
+  components: FrontendComponent[];
+  states: FrontendStateDefinition[];
+  nodes: WarMapNode[];
+  onUpdate: (id: string, patch: Partial<FrontendScreen>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-900/70 p-3">
+      <div className="grid gap-2 xl:grid-cols-[1fr_160px_130px_110px_auto]">
+        <input value={screen.name} onChange={(event) => onUpdate(screen.id, { name: event.target.value })} className={fieldClass} />
+        <input value={screen.route} onChange={(event) => onUpdate(screen.id, { route: event.target.value })} placeholder="Route or surface" className={fieldClass} />
+        <FrontendStatusSelect value={screen.status} onChange={(status) => onUpdate(screen.id, { status })} />
+        <FrontendSourceSelect value={screen.sourceType} onChange={(sourceType) => onUpdate(screen.id, { sourceType })} />
+        <DeleteButton title="Delete screen" onClick={() => onDelete(screen.id)} />
+      </div>
+      <textarea value={screen.purpose} onChange={(event) => onUpdate(screen.id, { purpose: event.target.value })} placeholder="Screen purpose and constraints" rows={2} className={cn(fieldClass, "mt-2 h-auto resize-none py-2")} />
+      <div className="mt-2 grid gap-2 xl:grid-cols-4">
+        <IdMultiSelect label="Flows" value={screen.flowIds} options={flows.map((flow) => ({ id: flow.id, title: flow.name }))} onChange={(flowIds) => onUpdate(screen.id, { flowIds })} />
+        <IdMultiSelect label="Components" value={screen.componentIds} options={components.map((component) => ({ id: component.id, title: component.name }))} onChange={(componentIds) => onUpdate(screen.id, { componentIds })} />
+        <IdMultiSelect label="States" value={screen.stateIds} options={states.map((state) => ({ id: state.id, title: state.name }))} onChange={(stateIds) => onUpdate(screen.id, { stateIds })} />
+        <FrontendNodeSelect nodes={nodes} linkedNodeIds={screen.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(screen.id, { linkedNodeIds })} />
+      </div>
+    </article>
+  );
+}
+
+function FrontendFlowRow({ flow, screens, nodes, onUpdate, onDelete }: { flow: FrontendFlow; screens: FrontendScreen[]; nodes: WarMapNode[]; onUpdate: (id: string, patch: Partial<FrontendFlow>) => void; onDelete: (id: string) => void }) {
+  return (
+    <article className="rounded border border-slate-800 bg-board-950/70 p-2">
+      <div className="grid gap-2 md:grid-cols-[1fr_120px_auto]">
+        <input value={flow.name} onChange={(event) => onUpdate(flow.id, { name: event.target.value })} className={fieldClass} />
+        <FrontendStatusSelect value={flow.status} onChange={(status) => onUpdate(flow.id, { status })} />
+        <DeleteButton title="Delete flow" onClick={() => onDelete(flow.id)} />
+      </div>
+      <div className="mt-2 grid gap-2 md:grid-cols-2">
+        <select value={flow.entryScreenId ?? ""} onChange={(event) => onUpdate(flow.id, { entryScreenId: event.target.value || undefined })} className={fieldClass}>
+          <option value="">Entry screen</option>
+          {screens.map((screen) => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
+        </select>
+        <select value={flow.exitScreenId ?? ""} onChange={(event) => onUpdate(flow.id, { exitScreenId: event.target.value || undefined })} className={fieldClass}>
+          <option value="">Exit screen</option>
+          {screens.map((screen) => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
+        </select>
+      </div>
+      <input value={flow.trigger} onChange={(event) => onUpdate(flow.id, { trigger: event.target.value })} placeholder="Trigger or intent" className={cn(fieldClass, "mt-2 w-full")} />
+      <FrontendNodeSelect nodes={nodes} linkedNodeIds={flow.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(flow.id, { linkedNodeIds })} className="mt-2" />
+    </article>
+  );
+}
+
+function FrontendComponentsTab({ components, screens, nodes, onAdd, onUpdate, onDelete }: { components: FrontendComponent[]; screens: FrontendScreen[]; nodes: WarMapNode[]; onAdd: () => void; onUpdate: (id: string, patch: Partial<FrontendComponent>) => void; onDelete: (id: string) => void }) {
+  return (
+    <DashboardPanel title="Component Inventory" icon={<Server size={14} />} actionLabel="Component" onAction={onAdd}>
+      {!components.length ? (
+        <EmptyState title="No components tracked" body="Track reusable components, usage, behavior constraints, tokens, and accessibility needs." />
+      ) : (
+        <div className="space-y-2">
+          {components.map((component) => (
+            <article key={component.id} className="rounded border border-slate-800 bg-board-900/70 p-3">
+              <div className="grid gap-2 xl:grid-cols-[1fr_130px_130px_110px_auto]">
+                <input value={component.name} onChange={(event) => onUpdate(component.id, { name: event.target.value })} className={fieldClass} />
+                <FrontendStatusSelect value={component.maturity} onChange={(maturity) => onUpdate(component.id, { maturity, status: maturity })} />
+                <FrontendStatusSelect value={component.status} onChange={(status) => onUpdate(component.id, { status })} />
+                <FrontendSourceSelect value={component.sourceType} onChange={(sourceType) => onUpdate(component.id, { sourceType })} />
+                <DeleteButton title="Delete component" onClick={() => onDelete(component.id)} />
+              </div>
+              <div className="mt-2 grid gap-2 xl:grid-cols-3">
+                <input value={component.role} onChange={(event) => onUpdate(component.id, { role: event.target.value })} placeholder="Role" className={fieldClass} />
+                <input value={component.tokenRefs} onChange={(event) => onUpdate(component.id, { tokenRefs: event.target.value })} placeholder="Token/style refs" className={fieldClass} />
+                <IdMultiSelect label="Screen usage" value={component.screenIds} options={screens.map((screen) => ({ id: screen.id, title: screen.name }))} onChange={(screenIds) => onUpdate(component.id, { screenIds })} />
+              </div>
+              <div className="mt-2 grid gap-2 xl:grid-cols-3">
+                <textarea value={component.behaviorConstraints} onChange={(event) => onUpdate(component.id, { behaviorConstraints: event.target.value })} placeholder="Behavior constraints" rows={2} className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <textarea value={component.accessibilityNeeds} onChange={(event) => onUpdate(component.id, { accessibilityNeeds: event.target.value })} placeholder="Accessibility needs" rows={2} className={cn(fieldClass, "h-auto resize-none py-2")} />
+                <FrontendNodeSelect nodes={nodes} linkedNodeIds={component.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(component.id, { linkedNodeIds })} />
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </DashboardPanel>
+  );
+}
+
+function FrontendStatesTab({ states, screens, components, nodes, onAdd, onUpdate, onDelete }: { states: FrontendStateDefinition[]; screens: FrontendScreen[]; components: FrontendComponent[]; nodes: WarMapNode[]; onAdd: () => void; onUpdate: (id: string, patch: Partial<FrontendStateDefinition>) => void; onDelete: (id: string) => void }) {
+  const missingKinds = frontendStateKinds.filter((kind) => !states.some((state) => state.kind === kind));
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_300px]">
+      <DashboardPanel title="State Definitions" icon={<GitBranch size={14} />} actionLabel="State" onAction={onAdd}>
+        {!states.length ? (
+          <EmptyState title="No UI states tracked" body="Represent loading, empty, error, success, blocked, permission-limited, destructive, and edge cases." />
+        ) : (
+          <div className="space-y-2">
+            {states.map((stateItem) => (
+              <article key={stateItem.id} className="rounded border border-slate-800 bg-board-900/70 p-3">
+                <div className="grid gap-2 xl:grid-cols-[1fr_150px_130px_110px_auto]">
+                  <input value={stateItem.name} onChange={(event) => onUpdate(stateItem.id, { name: event.target.value })} className={fieldClass} />
+                  <select value={stateItem.kind} onChange={(event) => onUpdate(stateItem.id, { kind: event.target.value as FrontendStateDefinition["kind"] })} className={fieldClass}>
+                    {frontendStateKinds.map((kind) => <option key={kind}>{kind}</option>)}
+                  </select>
+                  <FrontendStatusSelect value={stateItem.status} onChange={(status) => onUpdate(stateItem.id, { status })} />
+                  <FrontendSourceSelect value={stateItem.sourceType} onChange={(sourceType) => onUpdate(stateItem.id, { sourceType })} />
+                  <DeleteButton title="Delete state" onClick={() => onDelete(stateItem.id)} />
+                </div>
+                <div className="mt-2 grid gap-2 xl:grid-cols-4">
+                  <select value={stateItem.screenId ?? ""} onChange={(event) => onUpdate(stateItem.id, { screenId: event.target.value || undefined })} className={fieldClass}>
+                    <option value="">Screen</option>
+                    {screens.map((screen) => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
+                  </select>
+                  <select value={stateItem.componentId ?? ""} onChange={(event) => onUpdate(stateItem.id, { componentId: event.target.value || undefined })} className={fieldClass}>
+                    <option value="">Component</option>
+                    {components.map((component) => <option key={component.id} value={component.id}>{component.name}</option>)}
+                  </select>
+                  <input value={stateItem.expectedBehavior} onChange={(event) => onUpdate(stateItem.id, { expectedBehavior: event.target.value })} placeholder="Expected behavior" className={fieldClass} />
+                  <FrontendNodeSelect nodes={nodes} linkedNodeIds={stateItem.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(stateItem.id, { linkedNodeIds })} />
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+      <DashboardPanel title="Missing State Kinds" icon={<AlertTriangle size={14} />}>
+        <ItemList empty="All expected state kinds are represented" items={missingKinds.map((kind) => ({ id: kind, title: kind, meta: "Missing" }))} />
+      </DashboardPanel>
+    </div>
+  );
+}
+
+function FrontendDesignSystemTab({ visualItems, notes, nodes, onAdd, onUpdate, onDelete }: { visualItems: FrontendVisualSystemItem[]; notes: Note[]; nodes: WarMapNode[]; onAdd: () => void; onUpdate: (id: string, patch: Partial<FrontendVisualSystemItem>) => void; onDelete: (id: string) => void }) {
+  const legacyDesignNotes = notes.filter((note) => note.category === "Design Notes");
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <DashboardPanel title="Visual System" icon={<Lightbulb size={14} />} actionLabel="Item" onAction={onAdd}>
+        {!visualItems.length ? (
+          <EmptyState title="No visual-system records" body="Track tokens, typography, spacing, color semantics, radius, elevation, and motion." />
+        ) : (
+          <div className="space-y-2">
+            {visualItems.map((item) => (
+              <article key={item.id} className="rounded border border-slate-800 bg-board-900/70 p-3">
+                <div className="grid gap-2 xl:grid-cols-[1fr_160px_130px_110px_auto]">
+                  <input value={item.name} onChange={(event) => onUpdate(item.id, { name: event.target.value })} className={fieldClass} />
+                  <select value={item.kind} onChange={(event) => onUpdate(item.id, { kind: event.target.value as FrontendVisualSystemItem["kind"] })} className={fieldClass}>
+                    {frontendVisualSystemKinds.map((kind) => <option key={kind}>{kind}</option>)}
+                  </select>
+                  <FrontendStatusSelect value={item.status} onChange={(status) => onUpdate(item.id, { status })} />
+                  <FrontendSourceSelect value={item.sourceType} onChange={(sourceType) => onUpdate(item.id, { sourceType })} />
+                  <DeleteButton title="Delete item" onClick={() => onDelete(item.id)} />
+                </div>
+                <div className="mt-2 grid gap-2 xl:grid-cols-3">
+                  <input value={item.value} onChange={(event) => onUpdate(item.id, { value: event.target.value })} placeholder="Value" className={fieldClass} />
+                  <input value={item.usage} onChange={(event) => onUpdate(item.id, { usage: event.target.value })} placeholder="Usage" className={fieldClass} />
+                  <FrontendNodeSelect nodes={nodes} linkedNodeIds={item.linkedNodeIds} onChange={(linkedNodeIds) => onUpdate(item.id, { linkedNodeIds })} />
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+      <aside className="space-y-3">
+        <DashboardPanel title="Core System Coverage" icon={<ClipboardCheck size={14} />}>
+          <ItemList empty="Core visual-system concerns are represented" items={coreVisualSystemKinds.map((kind) => ({ id: kind, title: kind, meta: visualItems.some((item) => item.kind === kind) ? "Tracked" : "Missing" }))} />
+        </DashboardPanel>
+        <DashboardPanel title="Legacy Design Notes" icon={<Lightbulb size={14} />}>
+          <ItemList empty="No legacy Design Notes" items={legacyDesignNotes.slice(0, 8).map((note) => ({ id: note.id, title: note.title, meta: `${note.interfaceFacet ?? "Design"} / ${formatDate(note.updatedAt)}` }))} />
+        </DashboardPanel>
+      </aside>
+    </div>
+  );
+}
+
+function FrontendQualityTab({ checks, signals, tasks, nodes, onAddCheck, onUpdateCheck, onDeleteCheck, onAddSignal, onUpdateSignal, onDeleteSignal }: { checks: FrontendAccessibilityCheck[]; signals: FrontendPerformanceSignal[]; tasks: Task[]; nodes: WarMapNode[]; onAddCheck: () => void; onUpdateCheck: (id: string, patch: Partial<FrontendAccessibilityCheck>) => void; onDeleteCheck: (id: string) => void; onAddSignal: () => void; onUpdateSignal: (id: string, patch: Partial<FrontendPerformanceSignal>) => void; onDeleteSignal: (id: string) => void }) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      <DashboardPanel title="Accessibility Readiness" icon={<ShieldCheck size={14} />} actionLabel="Check" onAction={onAddCheck}>
+        {!checks.length ? (
+          <EmptyState title="No accessibility checks" body="Track tabs, toolbars, navigation, grids, panels, and resizable regions with evidence." />
+        ) : (
+          <div className="space-y-2">
+            {checks.map((check) => (
+              <article key={check.id} className="rounded border border-slate-800 bg-board-900/70 p-3">
+                <div className="grid gap-2 xl:grid-cols-[1fr_150px_120px_120px_auto]">
+                  <input value={check.title} onChange={(event) => onUpdateCheck(check.id, { title: event.target.value })} className={fieldClass} />
+                  <input value={check.pattern} onChange={(event) => onUpdateCheck(check.id, { pattern: event.target.value })} placeholder="ARIA pattern" className={fieldClass} />
+                  <select value={check.severity} onChange={(event) => onUpdateCheck(check.id, { severity: event.target.value as FrontendAccessibilityCheck["severity"] })} className={fieldClass}>
+                    {backendSeverities.map((severity) => <option key={severity}>{severity}</option>)}
+                  </select>
+                  <FrontendStatusSelect value={check.status} onChange={(status) => onUpdateCheck(check.id, { status })} />
+                  <DeleteButton title="Delete check" onClick={() => onDeleteCheck(check.id)} />
+                </div>
+                <FrontendNodeSelect nodes={nodes} linkedNodeIds={check.linkedNodeIds} onChange={(linkedNodeIds) => onUpdateCheck(check.id, { linkedNodeIds })} className="mt-2" />
+              </article>
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+      <DashboardPanel title="Performance And Handoff" icon={<HeartPulse size={14} />} actionLabel="Signal" onAction={onAddSignal}>
+        <div className="mb-3 grid gap-2 md:grid-cols-2">
+          <SmallStat label="Agent-ready tasks" value={`${tasks.filter((task) => task.agentReady).length}/${tasks.length}`} />
+          <SmallStat label="Perf signals" value={`${signals.length}`} />
+        </div>
+        {!signals.length ? (
+          <EmptyState title="No performance signals" body="Track LCP, INP, CLS, budgets, and whether assumptions are measured locally or from telemetry." />
+        ) : (
+          <div className="space-y-2">
+            {signals.map((signal) => (
+              <article key={signal.id} className="rounded border border-slate-800 bg-board-900/70 p-3">
+                <div className="grid gap-2 xl:grid-cols-[1fr_130px_120px_auto]">
+                  <input value={signal.title} onChange={(event) => onUpdateSignal(signal.id, { title: event.target.value })} className={fieldClass} />
+                  <select value={signal.kind} onChange={(event) => onUpdateSignal(signal.id, { kind: event.target.value as FrontendPerformanceSignal["kind"] })} className={fieldClass}>
+                    {frontendPerformanceKinds.map((kind) => <option key={kind}>{kind}</option>)}
+                  </select>
+                  <FrontendStatusSelect value={signal.status} onChange={(status) => onUpdateSignal(signal.id, { status })} />
+                  <DeleteButton title="Delete signal" onClick={() => onDeleteSignal(signal.id)} />
+                </div>
+                <div className="mt-2 grid gap-2 xl:grid-cols-4">
+                  <input value={signal.budget} onChange={(event) => onUpdateSignal(signal.id, { budget: event.target.value })} placeholder="Budget" className={fieldClass} />
+                  <input value={signal.currentValue} onChange={(event) => onUpdateSignal(signal.id, { currentValue: event.target.value })} placeholder="Current value" className={fieldClass} />
+                  <select value={signal.measurementState} onChange={(event) => onUpdateSignal(signal.id, { measurementState: event.target.value as FrontendPerformanceSignal["measurementState"] })} className={fieldClass}>
+                    {["Assumed", "Local", "Telemetry"].map((item) => <option key={item}>{item}</option>)}
+                  </select>
+                  <FrontendNodeSelect nodes={nodes} linkedNodeIds={signal.linkedNodeIds} onChange={(linkedNodeIds) => onUpdateSignal(signal.id, { linkedNodeIds })} />
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </DashboardPanel>
+    </div>
   );
 }
 
@@ -1149,6 +1753,28 @@ function BackendMetric({
   );
 }
 
+function FrontendMetric({
+  label,
+  value,
+  source,
+  tone,
+}: {
+  label: string;
+  value: string | number;
+  source: FrontendSourceType;
+  tone: "cyan" | "green" | "amber" | "violet";
+}) {
+  return (
+    <div className={cn("rounded border p-3", backendToneClass(tone))}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[11px] uppercase opacity-70">{label}</div>
+        <SourceBadge source={source} />
+      </div>
+      <div className="mt-1 truncate text-2xl font-semibold">{value}</div>
+    </div>
+  );
+}
+
 function SmallStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded border border-slate-800 bg-board-950/70 p-2">
@@ -1158,12 +1784,18 @@ function SmallStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SourceBadge({ source, className }: { source: BackendSourceType; className?: string }) {
+function SourceBadge({ source, className }: { source: BackendSourceType | FrontendSourceType | ApiSourceType; className?: string }) {
   const classForSource = {
     Manual: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
     Inferred: "border-violet-300/20 bg-violet-300/10 text-violet-100",
     Live: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
-  }[source];
+    "Linked note": "border-sky-300/20 bg-sky-300/10 text-sky-100",
+    "Linked decision": "border-amber-300/20 bg-amber-300/10 text-amber-100",
+    "AI-generated": "border-fuchsia-300/20 bg-fuchsia-300/10 text-fuchsia-100",
+    "WarMap signal": "border-violet-300/20 bg-violet-300/10 text-violet-100",
+    "AI suggestion": "border-fuchsia-300/20 bg-fuchsia-300/10 text-fuchsia-100",
+    Research: "border-amber-300/20 bg-amber-300/10 text-amber-100",
+  }[source] ?? "border-slate-600 bg-slate-800 text-slate-200";
   return <span className={cn("inline-flex h-6 items-center rounded border px-2 text-[10px] uppercase", classForSource, className)}>{source.toLowerCase()}</span>;
 }
 
@@ -1177,6 +1809,26 @@ function BackendStatusPill({ status }: { status: BackendStatus }) {
     Blocked: "border-red-300/20 bg-red-300/10 text-red-100",
   }[status];
   return <span className={cn("rounded border px-2 py-1 text-[11px]", className)}>{status}</span>;
+}
+
+function FrontendStatusPill({ status }: { status: FrontendStatus }) {
+  return <BackendStatusPill status={status} />;
+}
+
+function FrontendStatusSelect({ value, onChange }: { value: FrontendStatus; onChange: (value: FrontendStatus) => void }) {
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value as FrontendStatus)} className={fieldClass}>
+      {frontendStatuses.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  );
+}
+
+function FrontendSourceSelect({ value, onChange }: { value: FrontendSourceType; onChange: (value: FrontendSourceType) => void }) {
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value as FrontendSourceType)} className={fieldClass}>
+      {frontendSourceTypes.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  );
 }
 
 function BackendStatusSelect({ value, onChange }: { value: BackendStatus; onChange: (value: BackendStatus) => void }) {
@@ -1224,6 +1876,60 @@ function BackendNodeSelect({
   );
 }
 
+function FrontendNodeSelect({
+  nodes,
+  linkedNodeIds,
+  onChange,
+  className,
+}: {
+  nodes: WarMapNode[];
+  linkedNodeIds: string[];
+  onChange: (value: string[]) => void;
+  className?: string;
+}) {
+  return (
+    <select
+      value={linkedNodeIds[0] ?? ""}
+      onChange={(event) => onChange(event.target.value ? [event.target.value] : [])}
+      className={cn(fieldClass, className)}
+    >
+      <option value="">Linked frontend node</option>
+      {nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}
+    </select>
+  );
+}
+
+function IdMultiSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string[];
+  options: { id: string; title: string }[];
+  onChange: (value: string[]) => void;
+}) {
+  return (
+    <select
+      value={value[0] ?? ""}
+      onChange={(event) => onChange(event.target.value ? [event.target.value] : [])}
+      className={fieldClass}
+    >
+      <option value="">{label}</option>
+      {options.map((option) => <option key={option.id} value={option.id}>{option.title}</option>)}
+    </select>
+  );
+}
+
+function DeleteButton({ title, onClick }: { title: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="h-9 rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title={title}>
+      <Trash2 size={14} />
+    </button>
+  );
+}
+
 function backendToneClass(tone: "cyan" | "green" | "amber" | "violet") {
   return {
     cyan: "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
@@ -1231,6 +1937,134 @@ function backendToneClass(tone: "cyan" | "green" | "amber" | "violet") {
     amber: "border-amber-300/20 bg-amber-300/10 text-amber-100",
     violet: "border-violet-300/20 bg-violet-300/10 text-violet-100",
   }[tone];
+}
+
+function noteMatchesDashboardCategory(note: Note, category: NoteCategory) {
+  if (category === "Frontend") {
+    return note.category === "Frontend" || note.category === "Design Notes";
+  }
+  return note.category === category;
+}
+
+function frontendRelevantNodes(nodes: WarMapNode[]) {
+  return nodes.filter((node) => {
+    const text = `${node.id} ${node.title} ${node.description} ${node.category} ${node.comments}`.toLowerCase();
+    return (
+      node.id === "node_frontend" ||
+      node.id === "node_design" ||
+      node.id.startsWith("fe_") ||
+      node.targetCategory === "Frontend" ||
+      text.includes("frontend") ||
+      text.includes("design") ||
+      text.includes("screen") ||
+      text.includes("ui") ||
+      text.includes("component") ||
+      text.includes("state")
+    );
+  });
+}
+
+function isFrontendComplete(item: { status: FrontendStatus }) {
+  return item.status === "Implemented" || item.status === "Verified";
+}
+
+function frontendReadiness(
+  screens: FrontendScreen[],
+  components: FrontendComponent[],
+  states: FrontendStateDefinition[],
+  visualItems: FrontendVisualSystemItem[],
+  a11yChecks: FrontendAccessibilityCheck[],
+  performanceSignals: FrontendPerformanceSignal[],
+) {
+  const checks = [
+    screens.length > 0,
+    screens.some(isFrontendComplete),
+    components.length > 0,
+    components.some((component) => isFrontendComplete({ status: component.maturity })),
+    states.length >= 3,
+    coreVisualSystemKinds.every((kind) => visualItems.some((item) => item.kind === kind)),
+    a11yChecks.length > 0 && a11yChecks.every((check) => check.status !== "Missing" && check.status !== "Blocked"),
+    performanceSignals.length > 0,
+  ];
+  const completed = checks.filter(Boolean).length;
+  return { percent: Math.round((completed / checks.length) * 100), completed, total: checks.length };
+}
+
+function stateCoverageSummary(screens: FrontendScreen[], states: FrontendStateDefinition[]) {
+  if (!screens.length) {
+    const represented = frontendStateKinds.filter((kind) => states.some((state) => state.kind === kind)).length;
+    return { percent: Math.round((represented / frontendStateKinds.length) * 100) };
+  }
+  const covered = screens.filter((screen) => screen.stateIds.length || states.some((state) => state.screenId === screen.id)).length;
+  return { percent: Math.round((covered / screens.length) * 100) };
+}
+
+function visualSystemSummary(items: FrontendVisualSystemItem[]) {
+  const covered = coreVisualSystemKinds.filter((kind) => items.some((item) => item.kind === kind)).length;
+  if (!items.length) return { label: "Missing", sourceType: "Inferred" as FrontendSourceType };
+  if (covered === coreVisualSystemKinds.length) return { label: "Covered", sourceType: "Manual" as FrontendSourceType };
+  return { label: `${covered}/${coreVisualSystemKinds.length}`, sourceType: "Manual" as FrontendSourceType };
+}
+
+function inferFrontendSuggestions(
+  nodes: WarMapNode[],
+  screens: FrontendScreen[],
+  states: FrontendStateDefinition[],
+  visualItems: FrontendVisualSystemItem[],
+  a11yChecks: FrontendAccessibilityCheck[],
+  performanceSignals: FrontendPerformanceSignal[],
+): FrontendSuggestion[] {
+  const suggestions: FrontendSuggestion[] = [];
+  const add = (suggestion: FrontendSuggestion) => {
+    if (!suggestions.some((item) => item.id === suggestion.id)) suggestions.push(suggestion);
+  };
+  nodes.filter((node) => !screens.some((screen) => screen.linkedNodeIds.includes(node.id))).slice(0, 4).forEach((node) => {
+    add({
+      id: `frontend_screen_${node.id}`,
+      kind: "screen",
+      title: node.title,
+      detail: node.description || "WarMap frontend/design node needs a screen or surface definition.",
+      status: "Missing",
+      sourceType: "Inferred",
+      linkedNodeIds: [node.id],
+    });
+  });
+  if (!states.length) {
+    add({ id: "frontend_state_coverage", kind: "state", title: "Core UI state coverage", detail: "Loading, empty, error, success, blocked, permission-limited, destructive, and edge states should be explicit.", status: "Missing", sourceType: "Inferred", linkedNodeIds: nodes.slice(0, 1).map((node) => node.id) });
+  }
+  coreVisualSystemKinds.filter((kind) => !visualItems.some((item) => item.kind === kind)).slice(0, 3).forEach((kind) => {
+    add({ id: `frontend_visual_${kind}`, kind: "visual", title: `${kind} guidance`, detail: "Design-system context belongs inside Frontend, not a separate notebook silo.", status: "Missing", sourceType: "Inferred", linkedNodeIds: [] });
+  });
+  if (!a11yChecks.length) {
+    add({ id: "frontend_a11y_patterns", kind: "accessibility", title: "ARIA pattern readiness", detail: "Tabs, toolbars, tree-like navigation, grids, panels, and resizable regions need accessibility checks.", status: "Missing", sourceType: "Inferred", linkedNodeIds: [] });
+  }
+  if (!performanceSignals.length) {
+    add({ id: "frontend_perf_budget", kind: "performance", title: "Core Web Vitals budget", detail: "Track LCP, INP, CLS, and whether values are assumed, local, or telemetry-backed.", status: "Missing", sourceType: "Inferred", linkedNodeIds: [] });
+  }
+  return suggestions;
+}
+
+function virtualScreenFromNode(node: WarMapNode): FrontendScreen {
+  const timestamp = nowIso();
+  return {
+    id: `virtual_${node.id}`,
+    name: node.title,
+    route: "",
+    purpose: node.description,
+    status: "Missing",
+    sourceType: "Inferred",
+    lastUpdatedAt: timestamp,
+    linkedNodeIds: [node.id],
+    linkedNoteIds: [],
+    linkedTaskIds: [],
+    linkedDecisionIds: [],
+    notes: "",
+    flowIds: [],
+    componentIds: [],
+    stateIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
 }
 
 function backendRelevantNodes(nodes: WarMapNode[]) {
