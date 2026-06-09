@@ -2,8 +2,6 @@
 
 import {
   Copy,
-  Download,
-  FileUp,
   FolderOpen,
   Pencil,
   Plus,
@@ -11,10 +9,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ControlButton } from "@/components/control-button";
-import { exportJsonFile } from "@/lib/storage-adapter";
+import { ProjectTransferMenu } from "@/components/project-transfer-menu";
 import type { ProjectRecord } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 import { useWarRoomStore } from "@/lib/store";
@@ -24,7 +22,6 @@ type SortMode = "recent" | "name" | "stage";
 export function StartMenu() {
   const projects = useWarRoomStore((state) => state.projects);
   const currentProjectId = useWarRoomStore((state) => state.currentProjectId);
-  const project = useWarRoomStore((state) => state.project);
   const projectSearch = useWarRoomStore((state) => state.projectSearch);
   const setProjectSearch = useWarRoomStore((state) => state.setProjectSearch);
   const createProject = useWarRoomStore((state) => state.createProject);
@@ -32,11 +29,8 @@ export function StartMenu() {
   const duplicateProject = useWarRoomStore((state) => state.duplicateProject);
   const deleteProject = useWarRoomStore((state) => state.deleteProject);
   const renameProject = useWarRoomStore((state) => state.renameProject);
-  const importProjectFromJson = useWarRoomStore((state) => state.importProjectFromJson);
-  const exportDocument = useWarRoomStore((state) => state.exportDocument);
   const storageNotice = useWarRoomStore((state) => state.storageNotice);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
@@ -88,18 +82,6 @@ export function StartMenu() {
     setEditing(undefined);
   }
 
-  async function exportCurrentProject() {
-    const filename = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "dev-warroom"}.json`;
-    await exportJsonFile(filename, exportDocument());
-  }
-
-  async function importFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    await importProjectFromJson(await file.text());
-    event.target.value = "";
-  }
-
   const recentProject = projects[0];
 
   return (
@@ -115,21 +97,16 @@ export function StartMenu() {
               <ControlButton onClick={() => recentProject && openProject(recentProject.id)} disabled={!recentProject}>
                 <FolderOpen size={16} /> Open recent
               </ControlButton>
-              <ControlButton variant="ghost" onClick={() => fileInputRef.current?.click()}>
-                <FileUp size={16} /> Import JSON
-              </ControlButton>
-              <ControlButton variant="ghost" onClick={exportCurrentProject} disabled={!currentProjectId}>
-                <Download size={16} /> Export current
-              </ControlButton>
+              <ProjectTransferMenu />
             </div>
             {storageNotice && (
               <div
                 className={cn(
                   "max-w-[560px] rounded border px-3 py-2 text-xs",
                   storageNotice.tone === "error" &&
-                    "border-red-400/40 bg-red-400/10 text-red-100",
+                    "border-danger-400/40 bg-danger-400/10 text-danger-100",
                   storageNotice.tone === "success" &&
-                    "border-emerald-300/30 bg-emerald-300/10 text-emerald-100",
+                    "border-success-300/30 bg-success-300/10 text-success-100",
                   storageNotice.tone === "info" &&
                     "border-slate-600/60 bg-board-950/80 text-slate-300",
                 )}
@@ -152,14 +129,14 @@ export function StartMenu() {
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
               placeholder="Project name"
-              className="h-11 w-full rounded border border-slate-700/80 bg-board-900 px-3 text-sm text-slate-100 outline-none ring-cyan-400/20 placeholder:text-slate-600 focus:border-cyan-400/50 focus:ring-4"
+              className="h-11 w-full rounded border border-slate-700/80 bg-board-900 px-3 text-sm text-slate-100 outline-none ring-accent-400/20 placeholder:text-slate-600 focus:border-accent-400/50 focus:ring-4"
             />
             <textarea
               value={newDescription}
               onChange={(event) => setNewDescription(event.target.value)}
               placeholder="Short description"
               rows={4}
-              className="w-full resize-none rounded border border-slate-700/80 bg-board-900 px-3 py-2 text-sm text-slate-100 outline-none ring-cyan-400/20 placeholder:text-slate-600 focus:border-cyan-400/50 focus:ring-4"
+              className="w-full resize-none rounded border border-slate-700/80 bg-board-900 px-3 py-2 text-sm text-slate-100 outline-none ring-accent-400/20 placeholder:text-slate-600 focus:border-accent-400/50 focus:ring-4"
             />
             <ControlButton type="submit" className="w-full">
               <Plus size={16} /> New project
@@ -181,7 +158,7 @@ export function StartMenu() {
                 value={projectSearch}
                 onChange={(event) => setProjectSearch(event.target.value)}
                 placeholder="Search projects"
-                className="h-11 w-full rounded border border-slate-700/80 bg-board-900 pl-9 pr-3 text-sm text-slate-100 outline-none ring-cyan-400/20 placeholder:text-slate-600 focus:border-cyan-400/50 focus:ring-4"
+                className="h-11 w-full rounded border border-slate-700/80 bg-board-900 pl-9 pr-3 text-sm text-slate-100 outline-none ring-accent-400/20 placeholder:text-slate-600 focus:border-accent-400/50 focus:ring-4"
               />
             </label>
             <select
@@ -223,8 +200,6 @@ export function StartMenu() {
           )}
         </section>
       </main>
-
-      <input ref={fileInputRef} type="file" accept="application/json,.json" onChange={importFile} className="hidden" />
 
       {deleteTarget && (
         <ConfirmDelete
@@ -276,11 +251,11 @@ function ProjectRow({
   onDelete: () => void;
 }) {
   return (
-    <article className={cn("grid gap-3 rounded border bg-board-900 p-4 lg:grid-cols-[minmax(0,1fr)_260px]", active ? "border-cyan-400/40 shadow-glow" : "border-slate-800")}>
+    <article className={cn("grid gap-3 rounded border bg-board-900 p-4 lg:grid-cols-[minmax(0,1fr)_260px]", active ? "border-accent-400/40 shadow-glow" : "border-slate-800")}>
       <button onClick={onOpen} className="min-w-0 text-left">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="truncate text-base font-semibold text-slate-100">{item.name}</h2>
-          {active && <span className="rounded border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[11px] uppercase text-cyan-100">Open</span>}
+          {active && <span className="rounded border border-accent-400/30 bg-accent-400/10 px-2 py-0.5 text-[11px] uppercase text-accent-100">Open</span>}
         </div>
         <p className="mt-1 line-clamp-2 text-sm text-slate-400">{item.description || "No description"}</p>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
@@ -293,7 +268,7 @@ function ProjectRow({
         <div className="w-24">
           <div className="mb-1 text-right text-xs text-slate-500">{item.progress}%</div>
           <div className="h-2 overflow-hidden rounded bg-board-950">
-            <div className="h-full bg-cyan-300" style={{ width: `${item.progress}%` }} />
+            <div className="h-full bg-accent-300" style={{ width: `${item.progress}%` }} />
           </div>
         </div>
         <IconButton title="Rename" onClick={onEdit}>
@@ -326,8 +301,8 @@ function IconButton({
       title={title}
       onClick={onClick}
       className={cn(
-        "inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700/80 text-slate-400 hover:border-slate-500 hover:text-white",
-        danger && "border-red-400/30 text-red-200 hover:border-red-300",
+        "inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700/80 text-slate-400 hover:border-slate-500 hover:text-slate-100",
+        danger && "border-danger-400/30 text-danger-200 hover:border-danger-300",
       )}
     >
       {children}
@@ -349,10 +324,10 @@ function ConfirmDelete({
       <div className="w-[420px] max-w-full rounded border border-slate-700 bg-board-950 p-4 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="text-[11px] uppercase text-red-200">Delete project</div>
+            <div className="text-[11px] uppercase text-danger-200">Delete project</div>
             <div className="mt-1 text-base font-semibold text-slate-100">{project.name}</div>
           </div>
-          <button title="Close" onClick={onCancel} className="text-slate-500 hover:text-white">
+          <button title="Close" onClick={onCancel} className="text-slate-500 hover:text-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -389,7 +364,7 @@ function EditProjectDialog({
             <div className="text-[11px] uppercase text-slate-500">Project details</div>
             <div className="mt-1 text-base font-semibold text-slate-100">Rename project</div>
           </div>
-          <button type="button" title="Close" onClick={onClose} className="text-slate-500 hover:text-white">
+          <button type="button" title="Close" onClick={onClose} className="text-slate-500 hover:text-slate-100">
             <X size={18} />
           </button>
         </div>

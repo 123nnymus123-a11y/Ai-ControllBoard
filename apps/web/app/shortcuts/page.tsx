@@ -16,7 +16,7 @@ export default function ShortcutsPage() {
             <h1 className="text-2xl font-semibold text-slate-100">Shortcuts</h1>
             <p className="mt-2 text-sm text-slate-400">Use shortcuts and commands to move faster in Dev WarRoom.</p>
           </div>
-          <Link href="/" className="rounded border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-slate-500 hover:text-white">
+          <Link href="/" className="rounded border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-slate-500 hover:text-slate-100">
             Back to board
           </Link>
         </div>
@@ -28,7 +28,7 @@ export default function ShortcutsPage() {
               onClick={() => setActiveTab(tab)}
               className={
                 activeTab === tab
-                  ? "h-9 rounded border border-cyan-400/35 bg-cyan-400/10 px-3 text-xs capitalize text-cyan-100"
+                  ? "h-9 rounded border border-accent-400/35 bg-accent-400/10 px-3 text-xs capitalize text-accent-100"
                   : "h-9 rounded border border-slate-800 bg-board-950/70 px-3 text-xs capitalize text-slate-400 hover:border-slate-600 hover:text-slate-100"
               }
             >

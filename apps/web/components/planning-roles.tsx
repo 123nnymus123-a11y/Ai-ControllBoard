@@ -290,21 +290,21 @@ function CockpitHeader({
           </span>
           <button
             onClick={onCreateTask}
-            className="rounded p-1 text-cyan-300 hover:bg-cyan-400/10"
+            className="rounded p-1 text-accent-300 hover:bg-accent-400/10"
             title="New role task"
           >
             <Plus size={16} />
           </button>
           <button
             onClick={onExpand}
-            className="rounded p-1 text-slate-400 hover:bg-board-800 hover:text-white"
+            className="rounded p-1 text-slate-400 hover:bg-board-800 hover:text-slate-100"
             title={mode === "expanded" ? "Exit focus" : "Open planning focus"}
           >
             {mode === "expanded" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
           <button
             onClick={onHide}
-            className="rounded p-1 text-slate-500 hover:bg-red-500/10 hover:text-red-200"
+            className="rounded p-1 text-slate-500 hover:bg-danger-500/10 hover:text-danger-200"
             title="Remove planning from layout"
           >
             <X size={15} />
@@ -347,7 +347,7 @@ function WorkstreamRail({
               className={cn(
                 "w-full rounded border p-3 text-left transition",
                 selectedRoleId === role.id
-                  ? "border-cyan-400/35 bg-cyan-400/10"
+                  ? "border-accent-400/35 bg-accent-400/10"
                   : "border-slate-800 bg-board-950/70 hover:border-slate-700",
               )}
             >
@@ -468,7 +468,7 @@ function BoardControls({
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder="Search task, packet, node..."
-            className="h-10 w-full rounded border border-slate-800 bg-board-950 pl-9 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-400/40"
+            className="h-10 w-full rounded border border-slate-800 bg-board-950 pl-9 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-accent-400/40"
           />
         </label>
         <select
@@ -508,7 +508,7 @@ function BoardControls({
           className={cn(
             "inline-flex h-10 items-center justify-center gap-2 rounded border px-3 text-xs font-medium",
             blockedOnly
-              ? "border-red-400/30 bg-red-500/10 text-red-100"
+              ? "border-danger-400/30 bg-danger-500/10 text-danger-100"
               : "border-slate-800 bg-board-950 text-slate-400 hover:border-slate-600",
           )}
         >
@@ -597,8 +597,8 @@ function TaskCard({
     <article
       className={cn(
         "rounded border bg-board-900 p-2 transition",
-        selected ? "border-cyan-400/50 shadow-glow" : "border-slate-800 hover:border-slate-700",
-        blocked && "border-red-400/30 bg-red-500/5",
+        selected ? "border-accent-400/50 shadow-glow" : "border-slate-800 hover:border-slate-700",
+        blocked && "border-danger-400/30 bg-danger-500/5",
       )}
     >
       <button onClick={onSelect} className="w-full text-left">
@@ -618,8 +618,8 @@ function TaskCard({
             className={cn(
               "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]",
               task.agentReady
-                ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-100"
-                : "border-amber-400/20 bg-amber-400/10 text-amber-100",
+                ? "border-success-400/25 bg-success-400/10 text-success-100"
+                : "border-warning-400/20 bg-warning-400/10 text-warning-100",
             )}
           >
             <Bot size={11} /> {task.agentReady ? "Ready" : "Packet"}
@@ -641,7 +641,7 @@ function TaskCard({
           <span>{formatDate(task.updatedAt)}</span>
         </div>
         {blocked && (
-          <div className="mt-2 line-clamp-2 rounded bg-red-500/10 px-2 py-1 text-[10px] leading-4 text-red-100">
+          <div className="mt-2 line-clamp-2 rounded bg-danger-500/10 px-2 py-1 text-[10px] leading-4 text-danger-100">
             {task.blockedReason || "Blocked"}
           </div>
         )}
@@ -736,8 +736,8 @@ function TaskInspector({
           className={cn(
             "inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-[11px]",
             task.agentReady
-              ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-100"
-              : "border-amber-400/20 bg-amber-400/10 text-amber-100",
+              ? "border-success-400/25 bg-success-400/10 text-success-100"
+              : "border-warning-400/20 bg-warning-400/10 text-warning-100",
           )}
         >
           <Bot size={13} /> {task.agentReady ? "Ready" : "Packet"}
@@ -1011,11 +1011,11 @@ function HealthPill({ label }: { label: HealthLabel }) {
     <span
       className={cn(
         "shrink-0 rounded border px-1.5 py-0.5 text-[10px]",
-        label === "Healthy" && "border-emerald-400/25 bg-emerald-400/10 text-emerald-100",
-        label === "Watch" && "border-amber-400/25 bg-amber-400/10 text-amber-100",
-        label === "Blocked" && "border-red-400/30 bg-red-500/10 text-red-100",
-        label === "Overloaded" && "border-violet-400/25 bg-violet-400/10 text-violet-100",
-        label === "Underspecified" && "border-cyan-400/25 bg-cyan-400/10 text-cyan-100",
+        label === "Healthy" && "border-success-400/25 bg-success-400/10 text-success-100",
+        label === "Watch" && "border-warning-400/25 bg-warning-400/10 text-warning-100",
+        label === "Blocked" && "border-danger-400/30 bg-danger-500/10 text-danger-100",
+        label === "Overloaded" && "border-special-400/25 bg-special-400/10 text-special-100",
+        label === "Underspecified" && "border-accent-400/25 bg-accent-400/10 text-accent-100",
       )}
     >
       {label}
@@ -1028,9 +1028,9 @@ function PriorityPill({ priority }: { priority: Priority }) {
     <span
       className={cn(
         "shrink-0 rounded border px-1.5 py-0.5 text-[10px]",
-        priority === "Critical" && "border-red-400/30 bg-red-500/10 text-red-100",
-        priority === "High" && "border-amber-400/25 bg-amber-400/10 text-amber-100",
-        priority === "Medium" && "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
+        priority === "Critical" && "border-danger-400/30 bg-danger-500/10 text-danger-100",
+        priority === "High" && "border-warning-400/25 bg-warning-400/10 text-warning-100",
+        priority === "Medium" && "border-accent-400/20 bg-accent-400/10 text-accent-100",
         priority === "Low" && "border-slate-700 bg-board-950 text-slate-400",
       )}
     >
@@ -1045,11 +1045,11 @@ function StatusDot({ status }: { status: "Idle" | "Queued" | "Active" | "Blocked
       size={10}
       className={
         status === "Blocked"
-          ? "text-red-300"
+          ? "text-danger-300"
           : status === "Active"
-            ? "text-green-300"
+            ? "text-success-300"
             : status === "Queued"
-              ? "text-amber-300"
+              ? "text-warning-300"
               : "text-slate-600"
       }
       fill="currentColor"
@@ -1116,11 +1116,11 @@ function isStale(updatedAt: string) {
 }
 
 function healthBarClass(label: HealthLabel) {
-  if (label === "Healthy") return "bg-emerald-300";
-  if (label === "Blocked") return "bg-red-300";
-  if (label === "Overloaded") return "bg-violet-300";
-  if (label === "Underspecified") return "bg-cyan-300";
-  return "bg-amber-300";
+  if (label === "Healthy") return "bg-success-300";
+  if (label === "Blocked") return "bg-danger-300";
+  if (label === "Overloaded") return "bg-special-300";
+  if (label === "Underspecified") return "bg-accent-300";
+  return "bg-warning-300";
 }
 
 function linesFromText(value: string) {
@@ -1135,7 +1135,7 @@ function clamp(value: number, min: number, max: number) {
 }
 
 const textareaClass =
-  "w-full resize-none rounded border border-slate-800 bg-board-900 p-2 text-xs text-slate-300 outline-none placeholder:text-slate-600 focus:border-cyan-400/40";
+  "w-full resize-none rounded border border-slate-800 bg-board-900 p-2 text-xs text-slate-300 outline-none placeholder:text-slate-600 focus:border-accent-400/40";
 
 const emptyHealth: Health = {
   score: 100,

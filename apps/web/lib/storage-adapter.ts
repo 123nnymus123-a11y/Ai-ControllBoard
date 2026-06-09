@@ -156,15 +156,32 @@ export async function exportJsonFile(
   filename: string,
   content: string,
 ): Promise<void> {
+  return exportFile(filename, content, "application/json");
+}
+
+export async function exportFile(
+  filename: string,
+  content: string | Uint8Array,
+  mediaType = "application/octet-stream",
+): Promise<void> {
   if (typeof window === "undefined") return;
 
   if (isDesktopRuntime()) {
     const invoke = await getInvoke();
-    await invoke<void>("export_document", { filename, content });
+    if (typeof content === "string") {
+      await invoke<void>("export_document", { filename, content });
+    } else {
+      await invoke<void>("export_binary_document", {
+        filename,
+        bytes: Array.from(content),
+      });
+    }
     return;
   }
 
-  const blob = new Blob([content], { type: "application/json" });
+  const blobContent =
+    typeof content === "string" ? content : new Uint8Array(content).buffer;
+  const blob = new Blob([blobContent], { type: mediaType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

@@ -233,13 +233,13 @@ function NotebookHeader({
           <div className="truncate text-sm font-semibold text-slate-100">{mode === "expanded" ? "Focused project brain" : "Project brain"}</div>
         </button>
         <div className="flex items-center gap-1">
-          <button onClick={createBlankNote} className="rounded p-1 text-cyan-300 hover:bg-cyan-400/10" title="New note">
+          <button onClick={createBlankNote} className="rounded p-1 text-accent-300 hover:bg-accent-400/10" title="New note">
             <Plus size={16} />
           </button>
-          <button onClick={() => (mode === "expanded" ? setFullscreenPanel(undefined) : setExpandedPanel("notebook"))} className="rounded p-1 text-slate-400 hover:bg-board-800 hover:text-white" title={mode === "expanded" ? "Exit focus" : "Tap into notebook"}>
+          <button onClick={() => (mode === "expanded" ? setFullscreenPanel(undefined) : setExpandedPanel("notebook"))} className="rounded p-1 text-slate-400 hover:bg-board-800 hover:text-slate-100" title={mode === "expanded" ? "Exit focus" : "Tap into notebook"}>
             {mode === "expanded" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
-          <button onClick={hidePanel} className="rounded p-1 text-slate-500 hover:bg-red-500/10 hover:text-red-200" title="Remove notebook from layout">
+          <button onClick={hidePanel} className="rounded p-1 text-slate-500 hover:bg-danger-500/10 hover:text-danger-200" title="Remove notebook from layout">
             <X size={15} />
           </button>
         </div>
@@ -283,7 +283,7 @@ function NotebookSidebar({
         onClick={() => setActiveNotebookSurface("WarMap")}
         className={cn(
           "mb-3 grid w-full grid-cols-[20px_1fr_auto] items-center gap-2 rounded border px-2 py-2 text-left text-xs",
-          activeNotebookSurface === "WarMap" ? "border-cyan-400/25 bg-cyan-400/10 text-cyan-100" : "border-slate-800 bg-board-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200",
+          activeNotebookSurface === "WarMap" ? "border-accent-400/25 bg-accent-400/10 text-accent-100" : "border-slate-800 bg-board-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200",
         )}
       >
         <LayoutDashboard size={14} />
@@ -303,7 +303,7 @@ function NotebookSidebar({
               className={cn(
                 "grid w-full grid-cols-[20px_1fr_auto] items-center gap-2 rounded px-2 py-2 text-left text-xs transition",
                 activeNotebookSurface === category || selectedCategory === category
-                  ? "border border-cyan-400/25 bg-cyan-400/10 text-cyan-100"
+                  ? "border border-accent-400/25 bg-accent-400/10 text-accent-100"
                   : "text-slate-400 hover:bg-board-800/80 hover:text-slate-200",
               )}
             >
@@ -367,7 +367,7 @@ function NotebookSurface({
       <div className="flex min-h-full flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-board-900/45 px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded border border-cyan-400/25 bg-cyan-400/10 text-cyan-100">
+            <div className="flex h-9 w-9 items-center justify-center rounded border border-accent-400/25 bg-accent-400/10 text-accent-100">
               <Icon size={16} />
             </div>
             <div className="min-w-0">
@@ -429,7 +429,7 @@ function NotebookSurface({
             const count = notes.filter((note) => noteBelongsToCategory(note, category)).length;
             return (
               <div key={category} className="grid grid-cols-[20px_1fr_auto] items-center gap-2 rounded border border-slate-800 bg-board-950/60 px-3 py-2 text-xs">
-                <Icon size={13} className={count ? "text-cyan-200" : "text-slate-600"} />
+                <Icon size={13} className={count ? "text-accent-200" : "text-slate-600"} />
                 <span className={count ? "truncate text-slate-200" : "truncate text-slate-500"}>{category}</span>
                 <span className="text-slate-500">{count}</span>
               </div>
@@ -479,7 +479,7 @@ function NotebookEditor({
     <div className="flex min-h-full flex-col p-4">
       <div className="mb-3 grid grid-cols-[1fr_auto] gap-2">
         <input value={note.title} onChange={(event) => updateNote(note.id, { title: event.target.value })} className="min-w-0 bg-transparent text-xl font-semibold text-slate-100 outline-none" />
-        <button onClick={() => updateNote(note.id, { important: !note.important })} className={note.important ? "text-amber-300" : "text-slate-600 hover:text-amber-200"} title="Mark important">
+        <button onClick={() => updateNote(note.id, { important: !note.important })} className={note.important ? "text-warning-300" : "text-slate-600 hover:text-warning-200"} title="Mark important">
           <Star size={18} fill={note.important ? "currentColor" : "none"} />
         </button>
       </div>
@@ -646,7 +646,7 @@ function CompactNotebook({
         {filteredNotes.length === 0 ? (
           <div className="rounded border border-dashed border-slate-700/70 p-3 text-xs text-slate-500">
             <div>No notes in this view yet.</div>
-            <button onClick={createBlankNote} className="mt-2 text-cyan-200 hover:text-cyan-100">Create one</button>
+            <button onClick={createBlankNote} className="mt-2 text-accent-200 hover:text-accent-100">Create one</button>
           </div>
         ) : (
           filteredNotes.map((note) => (
@@ -656,12 +656,12 @@ function CompactNotebook({
                   <div className="truncate text-xs font-semibold text-slate-100">{note.title}</div>
                   <div className="text-[10px] uppercase text-slate-600">{note.type} / {formatDate(note.updatedAt)}</div>
                 </button>
-                <button onClick={() => updateNote(note.id, { important: !note.important })} className={note.important ? "text-amber-300" : "text-slate-600 hover:text-amber-200"} title="Mark important">
+                <button onClick={() => updateNote(note.id, { important: !note.important })} className={note.important ? "text-warning-300" : "text-slate-600 hover:text-warning-200"} title="Mark important">
                   <Star size={14} fill={note.important ? "currentColor" : "none"} />
                 </button>
               </div>
               <textarea value={note.body} onChange={(event) => updateNote(note.id, { body: event.target.value })} rows={3} className="mb-2 w-full resize-none rounded border border-slate-800 bg-board-900/80 p-2 text-xs text-slate-300 outline-none" />
-              <button title="Delete note" onClick={() => deleteNote(note.id)} className="rounded border border-slate-800 px-2 py-1 text-slate-500 hover:border-red-400/40 hover:text-red-200">
+              <button title="Delete note" onClick={() => deleteNote(note.id)} className="rounded border border-slate-800 px-2 py-1 text-slate-500 hover:border-danger-400/40 hover:text-danger-200">
                 <Trash2 size={14} />
               </button>
             </article>
@@ -694,7 +694,7 @@ function CompactFilters({
               onClick={() => openNotebookCategory(category)}
               className={cn(
                 "flex min-w-0 items-center gap-2 rounded px-2 py-2 text-left text-xs transition",
-                selectedCategory === category ? "border border-cyan-400/25 bg-cyan-400/10 text-cyan-100" : "text-slate-400 hover:bg-board-800/80 hover:text-slate-200",
+                selectedCategory === category ? "border border-accent-400/25 bg-accent-400/10 text-accent-100" : "text-slate-400 hover:bg-board-800/80 hover:text-slate-200",
               )}
             >
               <Icon size={14} />
@@ -752,7 +752,7 @@ function LinkBlock({
               <div className="truncate text-[11px] text-slate-200">{item.title}</div>
               <div className="truncate text-[10px] uppercase text-slate-600">{item.meta}</div>
             </div>
-            <button onClick={() => onUnlink(item.id)} className="text-slate-600 hover:text-red-200" title="Unlink">
+            <button onClick={() => onUnlink(item.id)} className="text-slate-600 hover:text-danger-200" title="Unlink">
               <X size={13} />
             </button>
           </div>
@@ -768,7 +768,7 @@ function NoteList({ title, notes, selectedNoteId, onSelect }: { title: string; n
       <div className="mb-2 text-[11px] uppercase text-slate-500">{title}</div>
       <div className="space-y-1">
         {notes.length ? notes.map((note) => (
-          <button key={note.id} onClick={() => onSelect(note.id)} className={cn("w-full rounded border px-2 py-2 text-left text-xs", selectedNoteId === note.id ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-100" : "border-slate-800 bg-board-950/60 text-slate-300 hover:border-slate-700")}>
+          <button key={note.id} onClick={() => onSelect(note.id)} className={cn("w-full rounded border px-2 py-2 text-left text-xs", selectedNoteId === note.id ? "border-accent-400/30 bg-accent-400/10 text-accent-100" : "border-slate-800 bg-board-950/60 text-slate-300 hover:border-slate-700")}>
             <span className="block truncate font-medium">{note.title}</span>
             <span className="text-[10px] uppercase text-slate-600">{note.type} / {formatDate(note.updatedAt)}</span>
           </button>
@@ -819,10 +819,10 @@ function MetadataPanel({ note }: { note: Note }) {
 
 function InsightCard({ label, value, tone = "cyan" }: { label: string; value: string | number; tone?: "cyan" | "amber" | "violet" | "green" }) {
   const toneClass = {
-    cyan: "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
-    amber: "border-amber-300/20 bg-amber-300/10 text-amber-100",
-    violet: "border-violet-300/20 bg-violet-300/10 text-violet-100",
-    green: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
+    cyan: "border-accent-400/20 bg-accent-400/10 text-accent-100",
+    amber: "border-warning-300/20 bg-warning-300/10 text-warning-100",
+    violet: "border-special-300/20 bg-special-300/10 text-special-100",
+    green: "border-success-300/20 bg-success-300/10 text-success-100",
   }[tone];
   return (
     <div className={cn("rounded border p-3", toneClass)}>
@@ -848,7 +848,7 @@ function AttentionRow({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-center justify-between rounded border border-slate-800 bg-board-950/70 px-3 py-2 text-xs">
       <span className="text-slate-400">{label}</span>
-      <span className={value ? "text-amber-200" : "text-emerald-200"}>{value}</span>
+      <span className={value ? "text-warning-200" : "text-success-200"}>{value}</span>
     </div>
   );
 }

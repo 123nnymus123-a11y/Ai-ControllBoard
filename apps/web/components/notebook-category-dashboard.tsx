@@ -31,6 +31,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { categoryIcons } from "@/components/icons";
 import { ControlButton } from "@/components/control-button";
+import { VersionHistoryDashboard } from "@/components/version-history-dashboard";
 import { useWarRoomStore } from "@/lib/store";
 import {
   apiAuthTypes,
@@ -118,7 +119,7 @@ const dashboardCopy: Record<NoteCategory, { title: string; accent: string }> = {
   "Version History": { title: "Version Timeline", accent: "#ff6b7a" },
 };
 
-const fieldClass = "h-9 min-w-0 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none placeholder:text-slate-600 focus:border-cyan-400/40";
+const fieldClass = "h-9 min-w-0 rounded border border-slate-800 bg-board-950 px-2 text-xs text-slate-300 outline-none placeholder:text-slate-600 focus:border-accent-400/40";
 
 export function NotebookCategoryDashboard({ category }: { category: NoteCategory }) {
   return (
@@ -137,7 +138,7 @@ function NotebookCategoryHeader({ category }: { category: NoteCategory }) {
 
   return (
     <div className="border-b border-slate-800 bg-board-900/80 px-4 py-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <div
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded border"
@@ -150,7 +151,7 @@ function NotebookCategoryHeader({ category }: { category: NoteCategory }) {
             <h2 className="truncate text-lg font-semibold text-slate-100">{meta.title}</h2>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ControlButton variant="ghost" onClick={() => setActiveWarMapView("overview")}>
             <ArrowLeft size={14} /> WarMap
           </ControlButton>
@@ -182,6 +183,10 @@ export function NotebookCategoryDashboardContent({ category }: { category: NoteC
   const recentActivities = activities
     .filter((activity) => activity.description.includes(category) || activity.type === activityTypeFor(category))
     .slice(0, 8);
+
+  if (category === "Version History") {
+    return <VersionHistoryDashboard />;
+  }
 
   if (category === "APIs & Integrations") {
     return <ApiIntegrationsDashboard notes={notes} nodes={nodes} />;
@@ -352,7 +357,7 @@ function FrontendDashboard({
             className={cn(
               "inline-flex h-9 items-center gap-2 rounded border px-3 text-xs",
               activeTab === tab.id
-                ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-100"
+                ? "border-success-300/30 bg-success-300/10 text-success-100"
                 : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
             )}
           >
@@ -1014,7 +1019,7 @@ function BackendDashboard({
             className={cn(
               "inline-flex h-9 items-center gap-2 rounded border px-3 text-xs",
               activeTab === tab.id
-                ? "border-violet-300/30 bg-violet-300/10 text-violet-100"
+                ? "border-special-300/30 bg-special-300/10 text-special-100"
                 : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
             )}
           >
@@ -1264,7 +1269,7 @@ function BackendRequirementRow({
         <BackendStatusSelect value={requirement.status} onChange={(status) => onUpdate(requirement.id, { status })} />
         <BackendEnvironmentSelect value={requirement.environment} onChange={(environment) => onUpdate(requirement.id, { environment })} />
         <BackendSourceSelect value={requirement.sourceType} onChange={(sourceType) => onUpdate(requirement.id, { sourceType })} />
-        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete requirement">
+        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete requirement">
           <Trash2 size={14} />
         </button>
       </div>
@@ -1337,9 +1342,9 @@ function BackendCostsTab({
         </section>
         <aside className="space-y-3">
           <DashboardPanel title="Recommendation" icon={<Lightbulb size={14} />}>
-            <div className="rounded border border-violet-300/20 bg-violet-300/10 p-3">
-              <div className="text-sm font-semibold text-violet-100">{summaries.recommendedProvider ?? "Not chosen"}</div>
-              <div className="mt-2 text-xs leading-5 text-violet-100/70">{summaries.recommendationReason || "Choose a provider once assumptions and deployment needs are clear."}</div>
+            <div className="rounded border border-special-300/20 bg-special-300/10 p-3">
+              <div className="text-sm font-semibold text-special-100">{summaries.recommendedProvider ?? "Not chosen"}</div>
+              <div className="mt-2 text-xs leading-5 text-special-100/70">{summaries.recommendationReason || "Choose a provider once assumptions and deployment needs are clear."}</div>
               <SourceBadge source={summaries.sourceType} className="mt-3" />
             </div>
           </DashboardPanel>
@@ -1380,7 +1385,7 @@ function BackendCostRow({
         <CostInput label="Expected" value={estimate.expected} onChange={(expected) => onUpdate(estimate, { expected })} />
         <CostInput label="High" value={estimate.high} onChange={(high) => onUpdate(estimate, { high })} />
         {persisted ? (
-          <button onClick={() => onDelete(estimate.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete cost row">
+          <button onClick={() => onDelete(estimate.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete cost row">
             <Trash2 size={14} />
           </button>
         ) : (
@@ -1412,7 +1417,7 @@ function BackendSecurityTab({
     <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
       <section className="space-y-3">
         {checks.length === 0 && (
-          <div className="rounded border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
+          <div className="rounded border border-warning-300/20 bg-warning-300/10 px-3 py-2 text-xs text-warning-100">
             Missing instrumentation: no real auth, logging, deployment, or security evidence is tracked yet.
           </div>
         )}
@@ -1482,7 +1487,7 @@ function BackendSecurityRow({
         </select>
         <BackendStatusSelect value={check.status} onChange={(status) => onUpdate(check.id, { status })} />
         <BackendSourceSelect value={check.sourceType} onChange={(sourceType) => onUpdate(check.id, { sourceType })} />
-        <button onClick={() => onDelete(check.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete security check">
+        <button onClick={() => onDelete(check.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete security check">
           <Trash2 size={14} />
         </button>
       </div>
@@ -1568,7 +1573,7 @@ function BackendStorageRow({
         </select>
         <CostInput label="GB" value={profile.sizeGb ?? 0} onChange={(sizeGb) => onUpdate(profile.id, { sizeGb })} />
         <CostInput label="GB/day" value={profile.dailyGrowthGb ?? 0} onChange={(dailyGrowthGb) => onUpdate(profile.id, { dailyGrowthGb })} />
-        <button onClick={() => onDelete(profile.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete storage profile">
+        <button onClick={() => onDelete(profile.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete storage profile">
           <Trash2 size={14} />
         </button>
       </div>
@@ -1601,7 +1606,7 @@ function BackendUsageRow({
         <CostInput label="RPM" value={snapshot.requestsPerMinute ?? 0} onChange={(requestsPerMinute) => onUpdate(snapshot.id, { requestsPerMinute })} />
         <CostInput label="Users" value={snapshot.activeUsers ?? 0} onChange={(activeUsers) => onUpdate(snapshot.id, { activeUsers })} />
         <CostInput label="Errors %" value={snapshot.apiErrorRate ?? 0} onChange={(apiErrorRate) => onUpdate(snapshot.id, { apiErrorRate })} />
-        <button onClick={() => onDelete(snapshot.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete usage snapshot">
+        <button onClick={() => onDelete(snapshot.id)} className="h-9 self-end rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete usage snapshot">
           <Trash2 size={14} />
         </button>
       </div>
@@ -1691,7 +1696,7 @@ function BackendReliabilityRow({
         </select>
         <BackendStatusSelect value={signal.status} onChange={(status) => onUpdate(signal.id, { status })} />
         <BackendSourceSelect value={signal.sourceType} onChange={(sourceType) => onUpdate(signal.id, { sourceType })} />
-        <button onClick={() => onDelete(signal.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete reliability signal">
+        <button onClick={() => onDelete(signal.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete reliability signal">
           <Trash2 size={14} />
         </button>
       </div>
@@ -1786,27 +1791,27 @@ function SmallStat({ label, value }: { label: string; value: string }) {
 
 function SourceBadge({ source, className }: { source: BackendSourceType | FrontendSourceType | ApiSourceType; className?: string }) {
   const classForSource = {
-    Manual: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
-    Inferred: "border-violet-300/20 bg-violet-300/10 text-violet-100",
-    Live: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
-    "Linked note": "border-sky-300/20 bg-sky-300/10 text-sky-100",
-    "Linked decision": "border-amber-300/20 bg-amber-300/10 text-amber-100",
-    "AI-generated": "border-fuchsia-300/20 bg-fuchsia-300/10 text-fuchsia-100",
-    "WarMap signal": "border-violet-300/20 bg-violet-300/10 text-violet-100",
-    "AI suggestion": "border-fuchsia-300/20 bg-fuchsia-300/10 text-fuchsia-100",
-    Research: "border-amber-300/20 bg-amber-300/10 text-amber-100",
+    Manual: "border-accent-300/20 bg-accent-300/10 text-accent-100",
+    Inferred: "border-special-300/20 bg-special-300/10 text-special-100",
+    Live: "border-success-300/20 bg-success-300/10 text-success-100",
+    "Linked note": "border-accent-300/20 bg-accent-300/10 text-accent-100",
+    "Linked decision": "border-warning-300/20 bg-warning-300/10 text-warning-100",
+    "AI-generated": "border-special-300/20 bg-special-300/10 text-special-100",
+    "WarMap signal": "border-special-300/20 bg-special-300/10 text-special-100",
+    "AI suggestion": "border-special-300/20 bg-special-300/10 text-special-100",
+    Research: "border-warning-300/20 bg-warning-300/10 text-warning-100",
   }[source] ?? "border-slate-600 bg-slate-800 text-slate-200";
   return <span className={cn("inline-flex h-6 items-center rounded border px-2 text-[10px] uppercase", classForSource, className)}>{source.toLowerCase()}</span>;
 }
 
 function BackendStatusPill({ status }: { status: BackendStatus }) {
   const className = {
-    Missing: "border-red-300/20 bg-red-300/10 text-red-100",
-    Planned: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
-    Partial: "border-amber-300/20 bg-amber-300/10 text-amber-100",
-    Implemented: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
-    Verified: "border-emerald-300/30 bg-emerald-300/15 text-emerald-50",
-    Blocked: "border-red-300/20 bg-red-300/10 text-red-100",
+    Missing: "border-danger-300/20 bg-danger-300/10 text-danger-100",
+    Planned: "border-accent-300/20 bg-accent-300/10 text-accent-100",
+    Partial: "border-warning-300/20 bg-warning-300/10 text-warning-100",
+    Implemented: "border-success-300/20 bg-success-300/10 text-success-100",
+    Verified: "border-success-300/30 bg-success-300/15 text-success-50",
+    Blocked: "border-danger-300/20 bg-danger-300/10 text-danger-100",
   }[status];
   return <span className={cn("rounded border px-2 py-1 text-[11px]", className)}>{status}</span>;
 }
@@ -1924,7 +1929,7 @@ function IdMultiSelect({
 
 function DeleteButton({ title, onClick }: { title: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="h-9 rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title={title}>
+    <button onClick={onClick} className="h-9 rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title={title}>
       <Trash2 size={14} />
     </button>
   );
@@ -1932,10 +1937,10 @@ function DeleteButton({ title, onClick }: { title: string; onClick: () => void }
 
 function backendToneClass(tone: "cyan" | "green" | "amber" | "violet") {
   return {
-    cyan: "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
-    green: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
-    amber: "border-amber-300/20 bg-amber-300/10 text-amber-100",
-    violet: "border-violet-300/20 bg-violet-300/10 text-violet-100",
+    cyan: "border-accent-400/20 bg-accent-400/10 text-accent-100",
+    green: "border-success-400/20 bg-success-400/10 text-success-100",
+    amber: "border-warning-300/20 bg-warning-300/10 text-warning-100",
+    violet: "border-special-300/20 bg-special-300/10 text-special-100",
   }[tone];
 }
 
@@ -2321,7 +2326,7 @@ function ApiIntegrationsDashboard({ notes, nodes }: { notes: Note[]; nodes: WarM
               className={cn(
                 "inline-flex h-9 items-center gap-2 rounded border px-3 text-xs",
                 activeTab === tab.id
-                  ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-100"
+                  ? "border-accent-400/30 bg-accent-400/10 text-accent-100"
                   : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
               )}
             >
@@ -2417,7 +2422,7 @@ function ApiRequirementForm({
   }
 
   return (
-    <form onSubmit={submit} className="mb-3 rounded border border-cyan-400/20 bg-cyan-400/5 p-3">
+    <form onSubmit={submit} className="mb-3 rounded border border-accent-400/20 bg-accent-400/5 p-3">
       <div className="grid gap-2 xl:grid-cols-[1.1fr_1.5fr_0.9fr_0.9fr]">
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="API name" className={fieldClass} />
         <input value={purpose} onChange={(event) => setPurpose(event.target.value)} placeholder="Purpose" className={fieldClass} />
@@ -2568,7 +2573,7 @@ function ApiKeysTab({
                 onClick={() => setSelectedId(requirement.id)}
                 className={cn(
                   "grid w-full grid-cols-[1.4fr_0.75fr_1fr_0.9fr_0.8fr_0.8fr_0.7fr] gap-2 border-b border-slate-800 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-board-800/60 max-xl:grid-cols-1",
-                  selectedRequirement?.id === requirement.id && "bg-cyan-400/5",
+                  selectedRequirement?.id === requirement.id && "bg-accent-400/5",
                 )}
               >
                 <span className="min-w-0">
@@ -2578,17 +2583,17 @@ function ApiKeysTab({
                 <span className="text-slate-400">{owner?.name ?? "Unowned"}</span>
                 <span className="flex flex-wrap gap-1">
                   {requirement.environments.map((environment) => (
-                    <span key={environment.environment} className={cn("rounded border px-1.5 py-0.5 text-[10px]", environment.configStatus === "Configured" ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-100" : environment.configStatus === "Blocked" ? "border-red-300/20 bg-red-300/10 text-red-100" : "border-slate-700 bg-board-950 text-slate-400")}>
+                    <span key={environment.environment} className={cn("rounded border px-1.5 py-0.5 text-[10px]", environment.configStatus === "Configured" ? "border-success-300/20 bg-success-300/10 text-success-100" : environment.configStatus === "Blocked" ? "border-danger-300/20 bg-danger-300/10 text-danger-100" : "border-slate-700 bg-board-950 text-slate-400")}>
                       {environment.environment.slice(0, 4)}
                     </span>
                   ))}
                 </span>
-                <span className={cn("text-slate-400", isProductionReady(requirement) && "text-emerald-200")}>
+                <span className={cn("text-slate-400", isProductionReady(requirement) && "text-success-200")}>
                   {isProductionReady(requirement) ? "Ready" : production?.configStatus ?? "Needed"}
                 </span>
                 <span className={healthTextClass(requirement.operationalStatus)}>{requirement.operationalStatus}</span>
                 <span className="text-slate-300">{formatCurrency(integrationExpectedCost(requirement))}</span>
-                <span className={linkedWork ? "text-slate-300" : "text-amber-200"}>{linkedWork || "None"}</span>
+                <span className={linkedWork ? "text-slate-300" : "text-warning-200"}>{linkedWork || "None"}</span>
               </button>
             );
           }) : <div className="p-4 text-xs text-slate-600">No integrations match the current filters.</div>}
@@ -2669,10 +2674,10 @@ function IntegrationDetailPanel({
           <div className="mt-1 flex flex-wrap gap-1">
             <StatusPill status={requirement.status} />
             <span className={cn("rounded border px-2 py-1 text-[11px]", healthBadgeClass(requirement.operationalStatus))}>{requirement.operationalStatus}</span>
-            {hasMissingSecret(requirement) && <span className="rounded border border-amber-300/20 bg-amber-300/10 px-2 py-1 text-[11px] text-amber-100">Missing secret</span>}
+            {hasMissingSecret(requirement) && <span className="rounded border border-warning-300/20 bg-warning-300/10 px-2 py-1 text-[11px] text-warning-100">Missing secret</span>}
           </div>
         </div>
-        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete integration">
+        <button onClick={() => onDelete(requirement.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete integration">
           <Trash2 size={14} />
         </button>
       </div>
@@ -2731,7 +2736,7 @@ function IntegrationDetailPanel({
                 <CostInput label="Expected / mo" value={environment.expectedMonthlyCost} onChange={(expectedMonthlyCost) => updateEnvironment(environment.environment, { expectedMonthlyCost })} />
               </div>
               <textarea value={environment.notes} onChange={(event) => updateEnvironment(environment.environment, { notes: event.target.value })} rows={2} placeholder="Verification notes" className={cn(fieldClass, "h-auto resize-none py-2")} />
-              <div className={cn("text-[11px]", isStale(environment.lastVerifiedAt) ? "text-amber-200" : "text-slate-500")}>
+              <div className={cn("text-[11px]", isStale(environment.lastVerifiedAt) ? "text-warning-200" : "text-slate-500")}>
                 Last verified: {environment.lastVerifiedAt ? formatDate(environment.lastVerifiedAt) : "Never"}
               </div>
             </div>
@@ -2771,20 +2776,20 @@ function IntegrationDetailPanel({
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           {linkedNodes.map((node) => (
-            <button key={node.id} onClick={() => onUnlinkNode(requirement.id, node.id)} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{node.title} <X size={11} /></button>
+            <button key={node.id} onClick={() => onUnlinkNode(requirement.id, node.id)} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-danger-400/30">{node.title} <X size={11} /></button>
           ))}
           {linkedTasks.map((task) => (
-            <button key={task.id} onClick={() => onUpdate(requirement.id, { linkedTaskIds: requirement.linkedTaskIds.filter((taskId) => taskId !== task.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{task.title} <X size={11} /></button>
+            <button key={task.id} onClick={() => onUpdate(requirement.id, { linkedTaskIds: requirement.linkedTaskIds.filter((taskId) => taskId !== task.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-danger-400/30">{task.title} <X size={11} /></button>
           ))}
           {linkedDecisions.map((decision) => (
-            <button key={decision.id} onClick={() => onUpdate(requirement.id, { linkedDecisionIds: requirement.linkedDecisionIds.filter((decisionId) => decisionId !== decision.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">{decision.title} <X size={11} /></button>
+            <button key={decision.id} onClick={() => onUpdate(requirement.id, { linkedDecisionIds: requirement.linkedDecisionIds.filter((decisionId) => decisionId !== decision.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-danger-400/30">{decision.title} <X size={11} /></button>
           ))}
           {!linkedNodes.length && !linkedTasks.length && !linkedDecisions.length && <span className="text-[11px] text-slate-600">No linked work</span>}
         </div>
       </DashboardPanel>
 
       <DashboardPanel title="Research Stamp" icon={<FileSearch size={14} />}>
-        <div className={cn("text-xs", isStale(requirement.researchedAt) ? "text-amber-200" : "text-slate-400")}>
+        <div className={cn("text-xs", isStale(requirement.researchedAt) ? "text-warning-200" : "text-slate-400")}>
           {requirement.researchedAt ? `Researched ${formatDate(requirement.researchedAt)}` : "No research stamp"}
         </div>
         <div className="mt-2 flex gap-2">
@@ -2843,7 +2848,7 @@ function ApiResearchTab({
                   <input value={item.title} onChange={(event) => onUpdate(item.id, { title: event.target.value })} className="w-full min-w-0 bg-transparent text-sm font-semibold text-slate-100 outline-none" />
                   <div className="mt-1 text-[10px] uppercase text-slate-600">Updated {formatDate(item.updatedAt)}</div>
                 </div>
-                <button onClick={() => onDelete(item.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-red-400/40 hover:text-red-200" title="Delete research item"><Trash2 size={13} /></button>
+                <button onClick={() => onDelete(item.id)} className="rounded border border-slate-800 p-2 text-slate-500 hover:border-danger-400/40 hover:text-danger-200" title="Delete research item"><Trash2 size={13} /></button>
               </div>
               <textarea value={item.summary} onChange={(event) => onUpdate(item.id, { summary: event.target.value })} rows={4} placeholder="Finding summary" className={cn(fieldClass, "h-auto resize-none py-2")} />
               <div className="mt-2 grid gap-2 md:grid-cols-3">
@@ -2872,12 +2877,12 @@ function ApiResearchTab({
               {(relatedApis.length > 0 || missingRelatedApiIds.length > 0) && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {relatedApis.map((api) => (
-                    <button key={api.id} onClick={() => onUpdate(item.id, { relatedApiIds: item.relatedApiIds.filter((apiId) => apiId !== api.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-red-400/30">
+                    <button key={api.id} onClick={() => onUpdate(item.id, { relatedApiIds: item.relatedApiIds.filter((apiId) => apiId !== api.id) })} className="inline-flex items-center gap-1 rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-300 hover:border-danger-400/30">
                       {api.name} <X size={11} />
                     </button>
                   ))}
                   {missingRelatedApiIds.map((apiId) => (
-                    <button key={apiId} onClick={() => onUpdate(item.id, { relatedApiIds: item.relatedApiIds.filter((relatedApiId) => relatedApiId !== apiId) })} className="inline-flex items-center gap-1 rounded border border-amber-300/20 bg-amber-300/10 px-2 py-1 text-[11px] text-amber-100 hover:border-red-400/30">
+                    <button key={apiId} onClick={() => onUpdate(item.id, { relatedApiIds: item.relatedApiIds.filter((relatedApiId) => relatedApiId !== apiId) })} className="inline-flex items-center gap-1 rounded border border-warning-300/20 bg-warning-300/10 px-2 py-1 text-[11px] text-warning-100 hover:border-danger-400/30">
                       Missing API <X size={11} />
                     </button>
                   ))}
@@ -2992,7 +2997,7 @@ function ApiCostsTab({
         <ApiMetric label="Expected / mo" value={formatCurrency(totals.expected)} tone="cyan" />
         <ApiMetric label="High / mo" value={formatCurrency(totals.high)} tone="amber" />
       </section>
-      <div className="rounded border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
+      <div className="rounded border border-warning-300/20 bg-warning-300/10 px-3 py-2 text-xs text-warning-100">
         Monthly costs prefer provider comparisons and per-environment estimates. Legacy low, expected, and high values remain editable as fallback totals.
       </div>
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -3090,8 +3095,8 @@ function ApiSignalsTab({
                 <div className="text-sm font-semibold text-slate-100">{suggestion.name}</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   <span className="rounded border border-slate-800 bg-board-950 px-2 py-1 text-[11px] text-slate-400">{suggestion.category}</span>
-                  <span className="rounded border border-cyan-300/20 bg-cyan-300/10 px-2 py-1 text-[11px] text-cyan-100">{suggestion.signalKind}</span>
-                  <span className="rounded border border-violet-300/20 bg-violet-300/10 px-2 py-1 text-[11px] text-violet-100">{suggestion.confidence}%</span>
+                  <span className="rounded border border-accent-300/20 bg-accent-300/10 px-2 py-1 text-[11px] text-accent-100">{suggestion.signalKind}</span>
+                  <span className="rounded border border-special-300/20 bg-special-300/10 px-2 py-1 text-[11px] text-special-100">{suggestion.confidence}%</span>
                 </div>
               </div>
               <ControlButton disabled={accepted} onClick={() => onAccept(suggestion)} className="h-9 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-45">
@@ -3185,9 +3190,9 @@ function activityTypeFor(category: NoteCategory) {
 
 function MetricCard({ label, value, tone }: { label: string; value: number; tone: "cyan" | "green" | "violet" }) {
   const toneClass = {
-    cyan: "text-cyan-100 border-cyan-400/20 bg-cyan-400/10",
-    green: "text-emerald-100 border-emerald-400/20 bg-emerald-400/10",
-    violet: "text-violet-100 border-violet-400/20 bg-violet-400/10",
+    cyan: "text-accent-100 border-accent-400/20 bg-accent-400/10",
+    green: "text-success-100 border-success-400/20 bg-success-400/10",
+    violet: "text-special-100 border-special-400/20 bg-special-400/10",
   }[tone];
   return (
     <div className={cn("rounded border p-3", toneClass)}>
@@ -3220,7 +3225,7 @@ function DashboardPanel({
           <span className="truncate">{title}</span>
         </div>
         {actionLabel && onAction && (
-          <button onClick={onAction} className="inline-flex h-7 items-center gap-1 rounded border border-slate-700 px-2 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white">
+          <button onClick={onAction} className="inline-flex h-7 items-center gap-1 rounded border border-slate-700 px-2 text-[11px] text-slate-300 hover:border-slate-500 hover:text-slate-100">
             <Plus size={12} /> {actionLabel}
           </button>
         )}
@@ -3262,10 +3267,10 @@ function ApiMetric({
   tone: "cyan" | "green" | "amber" | "violet";
 }) {
   const toneClass = {
-    cyan: "border-cyan-400/20 bg-cyan-400/10 text-cyan-100",
-    green: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
-    amber: "border-amber-300/20 bg-amber-300/10 text-amber-100",
-    violet: "border-violet-300/20 bg-violet-300/10 text-violet-100",
+    cyan: "border-accent-400/20 bg-accent-400/10 text-accent-100",
+    green: "border-success-400/20 bg-success-400/10 text-success-100",
+    amber: "border-warning-300/20 bg-warning-300/10 text-warning-100",
+    violet: "border-special-300/20 bg-special-300/10 text-special-100",
   }[tone];
   return (
     <div className={cn("rounded border p-3", toneClass)}>
@@ -3300,10 +3305,10 @@ function CostInput({
 
 function StatusPill({ status }: { status: ApiRequirementStatus }) {
   const className = {
-    Needed: "border-cyan-300/20 bg-cyan-300/10 text-cyan-100",
-    Obtained: "border-violet-300/20 bg-violet-300/10 text-violet-100",
-    Configured: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
-    Blocked: "border-red-300/20 bg-red-300/10 text-red-100",
+    Needed: "border-accent-300/20 bg-accent-300/10 text-accent-100",
+    Obtained: "border-special-300/20 bg-special-300/10 text-special-100",
+    Configured: "border-success-300/20 bg-success-300/10 text-success-100",
+    Blocked: "border-danger-300/20 bg-danger-300/10 text-danger-100",
   }[status];
   return <span className={cn("rounded border px-2 py-1 text-[11px]", className)}>{status}</span>;
 }
@@ -3389,16 +3394,16 @@ function isStale(timestamp?: string) {
 }
 
 function healthBadgeClass(status: ApiHealthStatus) {
-  if (status === "Healthy") return "border-emerald-300/20 bg-emerald-300/10 text-emerald-100";
-  if (status === "Degraded" || status === "Rate-limited") return "border-amber-300/20 bg-amber-300/10 text-amber-100";
-  if (status === "Failing") return "border-red-300/20 bg-red-300/10 text-red-100";
+  if (status === "Healthy") return "border-success-300/20 bg-success-300/10 text-success-100";
+  if (status === "Degraded" || status === "Rate-limited") return "border-warning-300/20 bg-warning-300/10 text-warning-100";
+  if (status === "Failing") return "border-danger-300/20 bg-danger-300/10 text-danger-100";
   return "border-slate-700 bg-board-950 text-slate-400";
 }
 
 function healthTextClass(status: ApiHealthStatus) {
-  if (status === "Healthy") return "text-emerald-200";
-  if (status === "Degraded" || status === "Rate-limited") return "text-amber-200";
-  if (status === "Failing") return "text-red-200";
+  if (status === "Healthy") return "text-success-200";
+  if (status === "Degraded" || status === "Rate-limited") return "text-warning-200";
+  if (status === "Failing") return "text-danger-200";
   return "text-slate-400";
 }
 

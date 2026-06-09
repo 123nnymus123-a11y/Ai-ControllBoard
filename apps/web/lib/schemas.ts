@@ -1,6 +1,10 @@
 import { z } from "zod";
 import {
   activityFilters,
+  auditEntityKinds,
+  auditEventKinds,
+  auditImpactLevels,
+  auditSources,
   apiAuthTypes,
   apiEnvironmentConfigStatuses,
   apiEnvironmentNames,
@@ -21,6 +25,7 @@ import {
   backendStorageKinds,
   backendUsageSnapshotKinds,
   captureTypes,
+  defaultWorkspaceSession,
   defaultWorkspaceLayout,
   defaultWarMapViews,
   decisionStatuses,
@@ -29,16 +34,19 @@ import {
   frontendStateKinds,
   frontendStatuses,
   frontendVisualSystemKinds,
+  historyMilestoneKinds,
   interfaceFacets,
   nodeDetailModes,
   nodeStatuses,
   nodeShapes,
+  notebookSurfaceIds,
   noteCategories,
   panelIds,
   priorities,
   riskLevels,
   taskEstimates,
   taskStatuses,
+  warmapDepthPatterns,
   warMapViewIds,
 } from "./types";
 import { NODE_SIZE_DEFAULT, NODE_SIZE_MAX, NODE_SIZE_MIN } from "./node-size";
@@ -447,6 +455,28 @@ export const activitySchema = z.object({
   description: z.string(),
   timestamp: timestamp,
   relatedObjectId: z.string().optional(),
+  eventKind: z.enum(auditEventKinds).optional(),
+  source: z.enum(auditSources).optional(),
+  sessionId: z.string().optional(),
+  impact: z.enum(auditImpactLevels).optional(),
+  summary: z.string().optional(),
+  category: z.string().optional(),
+  entities: z
+    .array(
+      z.object({
+        kind: z.enum(auditEntityKinds),
+        id: z.string(),
+        label: z.string(),
+      }),
+    )
+    .optional(),
+  before: z.record(z.unknown()).optional(),
+  after: z.record(z.unknown()).optional(),
+  checkpointId: z.string().optional(),
+  restoreOfEventId: z.string().optional(),
+  coalesceKey: z.string().optional(),
+  startedAt: timestamp.optional(),
+  changeCount: z.number().int().positive().optional(),
 });
 
 export const roleSchema = z.object({
@@ -495,6 +525,77 @@ export const layoutSchema = z
   })
   .default(defaultWorkspaceLayout);
 
+export const workspaceSessionSchema = z
+  .object({
+    route: z.string().default(defaultWorkspaceSession.route),
+    selectedCategory: z
+      .enum(noteCategories)
+      .default(defaultWorkspaceSession.selectedCategory),
+    activeWarMapViewId: z
+      .enum(warMapViewIds)
+      .default(defaultWorkspaceSession.activeWarMapViewId),
+    activeNotebookSurface: z
+      .enum(notebookSurfaceIds)
+      .default(defaultWorkspaceSession.activeNotebookSurface),
+    selectedNoteId: z.string().optional(),
+    selectedNodeId: z.string().optional(),
+    noteSearch: z.string().default(defaultWorkspaceSession.noteSearch),
+    noteTypeFilter: z
+      .union([z.enum(captureTypes), z.literal("All")])
+      .default(defaultWorkspaceSession.noteTypeFilter),
+    activityFilter: z
+      .enum(activityFilters)
+      .default(defaultWorkspaceSession.activityFilter),
+    uiTheme: z
+      .enum(["dark", "light", "professional", "bloomberg"])
+      .default(defaultWorkspaceSession.uiTheme),
+    warmapDepthPattern: z
+      .enum(warmapDepthPatterns)
+      .default(defaultWorkspaceSession.warmapDepthPattern),
+    warmapSnapEnabled: z
+      .boolean()
+      .default(defaultWorkspaceSession.warmapSnapEnabled),
+    warmapViewports: z
+      .record(
+        z.enum(warMapViewIds),
+        z.object({
+          x: z.number().finite(),
+          y: z.number().finite(),
+          zoom: z.number().finite().positive(),
+        }),
+      )
+      .default(defaultWorkspaceSession.warmapViewports),
+  })
+  .default(defaultWorkspaceSession);
+
+export const coreHistorySnapshotSchema = z.object({
+  project: projectSchema,
+  notes: z.array(noteSchema),
+  nodes: z.array(nodeSchema),
+  edges: z.array(edgeSchema),
+  tasks: z.array(taskSchema),
+  decisions: z.array(decisionSchema),
+  layout: layoutSchema,
+});
+
+export const historyCheckpointSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  milestone: z.enum(historyMilestoneKinds),
+  createdAt: timestamp,
+  eventId: z.string(),
+  snapshot: coreHistorySnapshotSchema,
+});
+
+export const recycleBinEntrySchema = z.object({
+  id: z.string(),
+  entityKind: z.enum(["note", "task", "decision", "node", "edge"]),
+  entityId: z.string(),
+  label: z.string(),
+  deletedAt: timestamp,
+  payload: z.record(z.unknown()),
+});
+
 export const documentSchema = z.object({
   version: z.literal(1),
   project: projectSchema,
@@ -520,6 +621,9 @@ export const documentSchema = z.object({
   backendUsageSnapshots: z.array(backendUsageSnapshotSchema).default([]),
   backendReliabilitySignals: z.array(backendReliabilitySignalSchema).default([]),
   activities: z.array(activitySchema),
+  historyCheckpoints: z.array(historyCheckpointSchema).default([]),
+  recycleBin: z.array(recycleBinEntrySchema).default([]),
   roles: z.array(roleSchema),
   layout: layoutSchema,
+  workspaceSession: workspaceSessionSchema,
 });

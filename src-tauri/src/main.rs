@@ -127,6 +127,17 @@ fn export_document(filename: String, content: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn export_binary_document(filename: String, bytes: Vec<u8>) -> Result<(), String> {
+    let save_path = rfd::FileDialog::new().set_file_name(&filename).save_file();
+    if let Some(path) = save_path {
+        fs::write(path, bytes)
+            .map_err(|error| format!("failed to export binary document: {error}"))?;
+    }
+
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -136,7 +147,8 @@ fn main() {
             load_project_document,
             save_project_document,
             delete_project_document,
-            export_document
+            export_document,
+            export_binary_document
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

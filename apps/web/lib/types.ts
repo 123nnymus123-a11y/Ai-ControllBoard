@@ -219,6 +219,31 @@ export const activityFilters = [
   "Research",
   "Versions",
 ] as const;
+export const auditEventKinds = [
+  "Note",
+  "Task",
+  "Decision",
+  "WarMap",
+  "Layout",
+  "Import/Export",
+] as const;
+export const auditSources = ["Manual", "System", "Sync", "AI"] as const;
+export const auditImpactLevels = ["Low", "Medium", "High"] as const;
+export const auditEntityKinds = [
+  "note",
+  "task",
+  "decision",
+  "node",
+  "edge",
+  "layout",
+  "project",
+] as const;
+export const historyMilestoneKinds = [
+  "checkpoint",
+  "release",
+  "planning-review",
+  "freeze",
+] as const;
 export const panelIds = [
   "notebook",
   "warmap",
@@ -242,6 +267,7 @@ export const warMapViewIds = [
 ] as const;
 export const editableWarMapViewIds = ["overview"] as const;
 export const notebookSurfaceIds = ["WarMap", ...noteCategories] as const;
+export const warmapDepthPatterns = ["dots", "lines", "grid"] as const;
 
 export type NoteCategory = (typeof noteCategories)[number];
 export type CaptureType = (typeof captureTypes)[number];
@@ -285,11 +311,18 @@ export type NodeStatus = (typeof nodeStatuses)[number];
 export type NodeShape = (typeof nodeShapes)[number];
 export type DecisionStatus = (typeof decisionStatuses)[number];
 export type ActivityFilter = (typeof activityFilters)[number];
+export type AuditEventKind = (typeof auditEventKinds)[number];
+export type AuditSource = (typeof auditSources)[number];
+export type AuditImpactLevel = (typeof auditImpactLevels)[number];
+export type AuditEntityKind = (typeof auditEntityKinds)[number];
+export type HistoryMilestoneKind = (typeof historyMilestoneKinds)[number];
 export type PanelId = (typeof panelIds)[number];
 export type WorkspacePanelId = (typeof workspacePanelIds)[number];
 export type NodeDetailMode = (typeof nodeDetailModes)[number];
 export type WarMapViewId = (typeof warMapViewIds)[number];
 export type NotebookSurfaceId = (typeof notebookSurfaceIds)[number];
+export type UITheme = "dark" | "light" | "professional" | "bloomberg";
+export type WarmapDepthPattern = (typeof warmapDepthPatterns)[number];
 
 export type NodeSize = {
   width: number;
@@ -356,6 +389,28 @@ export type WorkspaceLayout = {
   nodeDetailMode: NodeDetailMode;
 };
 
+export type WarMapViewport = {
+  x: number;
+  y: number;
+  zoom: number;
+};
+
+export type WorkspaceSessionState = {
+  route: string;
+  selectedCategory: NoteCategory;
+  activeWarMapViewId: WarMapViewId;
+  activeNotebookSurface: NotebookSurfaceId;
+  selectedNoteId?: string;
+  selectedNodeId?: string;
+  noteSearch: string;
+  noteTypeFilter: CaptureType | "All";
+  activityFilter: ActivityFilter;
+  uiTheme: UITheme;
+  warmapDepthPattern: WarmapDepthPattern;
+  warmapSnapEnabled: boolean;
+  warmapViewports: Partial<Record<WarMapViewId, WarMapViewport>>;
+};
+
 export const defaultWorkspaceLayout: WorkspaceLayout = {
   panels: {
     notebook: { size: 300, minSize: 220, maxSize: 560 },
@@ -368,6 +423,22 @@ export const defaultWorkspaceLayout: WorkspaceLayout = {
   fullscreenPanelId: undefined,
   expandedPanelId: undefined,
   nodeDetailMode: "float",
+};
+
+export const defaultWorkspaceSession: WorkspaceSessionState = {
+  route: "/",
+  selectedCategory: "Original Idea",
+  activeWarMapViewId: "overview",
+  activeNotebookSurface: "WarMap",
+  selectedNoteId: undefined,
+  selectedNodeId: undefined,
+  noteSearch: "",
+  noteTypeFilter: "All",
+  activityFilter: "All",
+  uiTheme: "dark",
+  warmapDepthPattern: "dots",
+  warmapSnapEnabled: true,
+  warmapViewports: {},
 };
 
 export type Project = {
@@ -757,6 +828,54 @@ export type ActivityEvent = {
   description: string;
   timestamp: string;
   relatedObjectId?: string;
+  eventKind?: AuditEventKind;
+  source?: AuditSource;
+  sessionId?: string;
+  impact?: AuditImpactLevel;
+  summary?: string;
+  category?: string;
+  entities?: AuditEntityRef[];
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  checkpointId?: string;
+  restoreOfEventId?: string;
+  coalesceKey?: string;
+  startedAt?: string;
+  changeCount?: number;
+};
+
+export type AuditEntityRef = {
+  kind: AuditEntityKind;
+  id: string;
+  label: string;
+};
+
+export type CoreHistorySnapshot = {
+  project: Project;
+  notes: Note[];
+  nodes: WarMapNode[];
+  edges: WarMapEdge[];
+  tasks: Task[];
+  decisions: Decision[];
+  layout: WorkspaceLayout;
+};
+
+export type HistoryCheckpoint = {
+  id: string;
+  label: string;
+  milestone: HistoryMilestoneKind;
+  createdAt: string;
+  eventId: string;
+  snapshot: CoreHistorySnapshot;
+};
+
+export type RecycleBinEntry = {
+  id: string;
+  entityKind: Extract<AuditEntityKind, "note" | "task" | "decision" | "node" | "edge">;
+  entityId: string;
+  label: string;
+  deletedAt: string;
+  payload: Record<string, unknown>;
 };
 
 export type PlanningRole = {
@@ -794,6 +913,91 @@ export type WarRoomDocument = {
   backendUsageSnapshots: BackendUsageSnapshot[];
   backendReliabilitySignals: BackendReliabilitySignal[];
   activities: ActivityEvent[];
+  historyCheckpoints: HistoryCheckpoint[];
+  recycleBin: RecycleBinEntry[];
   roles: PlanningRole[];
   layout: WorkspaceLayout;
+  workspaceSession: WorkspaceSessionState;
+};
+
+export type ProjectCurrentState = Omit<
+  WarRoomDocument,
+  | "version"
+  | "project"
+  | "activities"
+  | "historyCheckpoints"
+  | "recycleBin"
+  | "layout"
+  | "workspaceSession"
+>;
+
+export type ProjectWorkspaceState = WorkspaceSessionState & {
+  layout: WorkspaceLayout;
+};
+
+export type ProjectExportType = "full-project" | "ai-snapshot";
+
+export type ProjectExportEnvelopeV2 = {
+  format: "ai-control-board-project";
+  schemaVersion: "2.0.0";
+  appVersion: string;
+  exportedAt: string;
+  exportType: ProjectExportType;
+  project: Project;
+  currentState: ProjectCurrentState;
+  workspaceState: ProjectWorkspaceState;
+  history: {
+    events: ActivityEvent[];
+    checkpoints: HistoryCheckpoint[];
+  };
+  trash: {
+    entries: RecycleBinEntry[];
+  };
+  aiContext: {
+    authority: string;
+    collectionGuide: Record<string, string>;
+    collectionCounts: Record<string, number>;
+    relationshipIndex?: Array<{
+      fromType: string;
+      fromId: string;
+      toType: string;
+      toId: string;
+      relationship: string;
+    }>;
+  };
+};
+
+export type ProjectPackageManifest = {
+  format: "ai-control-board-package";
+  packageVersion: 1;
+  schemaVersion: "2.0.0";
+  appVersion: string;
+  exportedAt: string;
+  projectId: string;
+  files: Array<{
+    path: "project.json" | "project.schema.json";
+    mediaType: string;
+    sha256: string;
+    size: number;
+  }>;
+};
+
+export type ProjectImportResolution = "copy" | "replace";
+
+export type ProjectImportPreview = {
+  token: string;
+  filename: string;
+  project: Project;
+  sourceFormat: "v2-json" | "v2-zip" | "legacy-v1-json";
+  sourceAppVersion: string;
+  schemaVersion: string;
+  exportedAt?: string;
+  exportType: ProjectExportType | "legacy-full-project";
+  collectionCounts: Record<string, number>;
+  historyCount: number;
+  checkpointCount: number;
+  trashCount: number;
+  warnings: string[];
+  errors: string[];
+  conflict: boolean;
 };

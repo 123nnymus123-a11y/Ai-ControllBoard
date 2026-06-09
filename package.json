@@ -5,6 +5,7 @@
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "dev": "pnpm --filter web dev",
+    "dev:reset": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/reset-web-dev.ps1",
     "build": "pnpm --filter web build",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",

@@ -4,7 +4,9 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { CSSProperties } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, Hammer, Wrench } from "lucide-react";
 import { nodeIcons, type NodeIconName } from "@/components/icons";
+import { adjustColorForContrast, NODE_SURFACE_BY_THEME } from "@/lib/color-contrast";
 import { normalizeNodeSize } from "@/lib/node-size";
+import { useWarRoomStore } from "@/lib/store";
 import type { NodeSize } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -20,24 +22,29 @@ type NodeData = {
   statusSymbol: "planning" | "active" | "problems" | "fixing" | "completed";
   problemCount: number;
   linkedCount: number;
+  handleConnectionCounts?: Record<HandleSide, number>;
   progress: number;
   selected: boolean;
 };
 
+type HandleSide = "top" | "right" | "bottom" | "left";
+
 const statusSymbolMeta = {
   planning: { label: "In Planning", Icon: Clock3, className: "text-slate-300" },
-  active: { label: "Active", Icon: Hammer, className: "text-cyan-200" },
-  problems: { label: "Problems", Icon: AlertTriangle, className: "text-amber-200" },
-  fixing: { label: "Being Fixed", Icon: Wrench, className: "text-orange-200" },
-  completed: { label: "Completed", Icon: CheckCircle2, className: "text-emerald-200" },
+  active: { label: "Active", Icon: Hammer, className: "text-accent-200" },
+  problems: { label: "Problems", Icon: AlertTriangle, className: "text-warning-200" },
+  fixing: { label: "Being Fixed", Icon: Wrench, className: "text-warning-200" },
+  completed: { label: "Completed", Icon: CheckCircle2, className: "text-success-200" },
 } as const;
 
 const handlePositions = [
   { id: "top", position: Position.Top },
   { id: "right", position: Position.Right },
   { id: "bottom", position: Position.Bottom },
-  { id: "left", position: Position.Left },
+{ id: "left", position: Position.Left },
 ] as const;
+
+const HANDLE_HIT_SIZE = 40;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -45,6 +52,11 @@ function clamp(value: number, min: number, max: number) {
 
 export function WarMapNodeCard({ data, selected }: NodeProps) {
   const info = data as unknown as NodeData;
+  const uiTheme = useWarRoomStore((state) => state.uiTheme);
+  const displayColor = adjustColorForContrast(
+    info.color,
+    NODE_SURFACE_BY_THEME[uiTheme],
+  );
   const Icon = nodeIcons[(info.icon as NodeIconName) || "Box"] ?? nodeIcons.Box;
   const statusMeta = statusSymbolMeta[info.statusSymbol ?? "planning"];
   const StatusIcon = statusMeta.Icon;
@@ -71,6 +83,7 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
   const statusLabel = veryCompact
     ? statusMeta.label.replace("In Planning", "Planning").replace("Being Fixed", "Fixing")
     : statusMeta.label;
+  const handleConnectionCounts = info.handleConnectionCounts ?? { top: 0, right: 0, bottom: 0, left: 0 };
 
   return (
     <div
@@ -79,9 +92,9 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
         info.shape === "pill" && "rounded-3xl",
         info.shape === "square" && "rounded-md",
         (!info.shape || info.shape === "rounded") && "rounded-xl",
-        selected || info.selected ? "border-cyan-300/70 shadow-glow" : "border-slate-700/80"
+        selected || info.selected ? "border-accent-300/70 shadow-glow" : "border-slate-700/80"
       )}
-      style={{ boxShadow: `0 0 24px ${info.color}18`, width, height, padding }}
+      style={{ boxShadow: `0 0 24px ${displayColor}2e`, width, height, padding }}
     >
       {handlePositions.map((handle) => (
         <Handle
@@ -89,7 +102,11 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
           type="target"
           id={handle.id}
           position={handle.position}
-          style={hiddenHandleStyle}
+          className={cn(
+            "warmap-connection-handle warmap-connection-handle-target",
+            handleConnectionCounts[handle.id as HandleSide] > 0 && "warmap-connection-handle-connected",
+          )}
+          style={handleConnectionCounts[handle.id as HandleSide] > 0 ? connectedHandleStyle : hiddenHandleStyle}
         />
       ))}
       {handlePositions.map((handle) => (
@@ -98,7 +115,11 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
           type="source"
           id={handle.id}
           position={handle.position}
-          style={handleStyle}
+          className={cn(
+            "warmap-connection-handle warmap-connection-handle-source",
+            handleConnectionCounts[handle.id as HandleSide] > 0 && "warmap-connection-handle-connected",
+          )}
+          style={handleConnectionCounts[handle.id as HandleSide] > 0 ? connectedHandleStyle : handleStyle}
         />
       ))}
       <div className="mb-2 flex items-start justify-between" style={{ gap: headerGap }}>
@@ -106,9 +127,9 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
           <div
             className="flex shrink-0 items-center justify-center rounded border"
             style={{
-              borderColor: `${info.color}66`,
-              background: `${info.color}16`,
-              color: info.color,
+              borderColor: `${displayColor}99`,
+              background: `${displayColor}1f`,
+              color: displayColor,
               width: iconBox,
               height: iconBox,
             }}
@@ -165,21 +186,26 @@ export function WarMapNodeCard({ data, selected }: NodeProps) {
         </span>
       </div>
       <div className="mt-2 overflow-hidden rounded-full bg-slate-800" style={{ height: progressHeight }}>
-        <div className="h-full rounded-full" style={{ width: `${info.progress}%`, background: info.color }} />
+        <div className="h-full rounded-full" style={{ width: `${info.progress}%`, background: displayColor }} />
       </div>
     </div>
   );
 }
 
 const handleStyle: CSSProperties = {
-  width: 6,
-  height: 6,
-  background: "#22d3ee",
-  border: "1px solid #0e7490",
-  borderRadius: 3,
+  width: HANDLE_HIT_SIZE,
+  height: HANDLE_HIT_SIZE,
+  background: "transparent",
+  border: "none",
+  borderRadius: 999,
 };
 
 const hiddenHandleStyle: CSSProperties = {
   ...handleStyle,
   opacity: 0,
+};
+
+const connectedHandleStyle: CSSProperties = {
+  ...handleStyle,
+  opacity: 1,
 };

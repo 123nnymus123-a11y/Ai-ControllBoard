@@ -16,27 +16,32 @@ import {
   type EdgeChange,
   type NodeChange,
   type Node,
-  type ReactFlowInstance
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import { Construction, Magnet, Maximize2, Plus, Redo2, Scan, Undo2, X } from "lucide-react";
 import type { CSSProperties, MutableRefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ControlButton } from "@/components/control-button";
 import { WarMapNodeCard } from "@/components/warmap-node-card";
-import { normalizeNodeSize } from "@/lib/node-size";
 import { editableWarMapViewIds, type WarMapEdge, type WarMapNode, type WarMapView, type WarMapViewId } from "@/lib/types";
+import {
+  AUTO_BRIDGE_EDGE_DISTANCE,
+  collectAutoBridgeCandidates,
+  collectTouchingParentAssignments,
+  getNodeBounds,
+  NODE_ALIGNMENT_SNAP_RADIUS,
+  type NodeBounds,
+} from "@/lib/warmap-geometry";
 import { useWarRoomStore } from "@/lib/store";
 
 const nodeTypes = { warmap: WarMapNodeCard };
 const edgeTypes = { warmapFreehand: WarMapFreehandEdge };
-const NODE_BASE_WIDTH = 210;
-const NODE_CARD_HEIGHT = 138;
 const FREEHAND_GRID_GAP = 96;
 const FREEHAND_NODE_SNAP_RADIUS = 64;
 const NODE_SNAP_GRID_GAP = 18;
-const NODE_ALIGNMENT_SNAP_RADIUS = 12;
-const AUTO_BRIDGE_EDGE_DISTANCE = 56;
 const PASTE_OFFSET = 48;
+const FREEHAND_EDGE_INTERACTION_WIDTH = 31;
+const SMOOTHSTEP_EDGE_INTERACTION_WIDTH = 34;
 
 type RipplePoint = {
   x: number;
@@ -62,16 +67,6 @@ type CopiedWarMapSelection = {
 
 type HandleSide = "top" | "right" | "bottom" | "left";
 
-type NodeBounds = {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-  width: number;
-  height: number;
-  center: { x: number; y: number };
-};
-
 type SnapGuide = {
   axis: "x" | "y";
   value: number;
@@ -93,28 +88,10 @@ function inferHandleByDirection(
 }
 
 const warmapEdgeStyle = {
-  stroke: "#22d3ee",
+  stroke: "rgb(var(--accent))",
   strokeWidth: 1.8,
   strokeLinecap: "round" as const,
 };
-
-function getNodeBounds(node: Pick<WarMapNode, "position" | "size">): NodeBounds {
-  const size = normalizeNodeSize(node.size);
-  const width = Math.round(NODE_BASE_WIDTH * size.width);
-  const height = Math.round(NODE_CARD_HEIGHT * size.height);
-  return {
-    left: node.position.x,
-    right: node.position.x + width,
-    top: node.position.y,
-    bottom: node.position.y + height,
-    width,
-    height,
-    center: {
-      x: node.position.x + width / 2,
-      y: node.position.y + height / 2,
-    },
-  };
-}
 
 function snapToNodeGrid(position: { x: number; y: number }) {
   return {
@@ -311,7 +288,14 @@ function WarMapFreehandEdge({
   const waypoints = normalizeWaypoints(data?.waypoints, source, target);
   const path = pointsToSvgPath([source, ...waypoints, target]);
 
-  return <BaseEdge path={path} style={style} markerEnd={markerEnd} interactionWidth={18} />;
+  return (
+    <BaseEdge
+      path={path}
+      style={style}
+      markerEnd={markerEnd}
+      interactionWidth={FREEHAND_EDGE_INTERACTION_WIDTH}
+    />
+  );
 }
 
 function FreehandConnectionLine({
@@ -328,7 +312,7 @@ function FreehandConnectionLine({
       <path
         d={`M ${fromX} ${fromY} L ${toX} ${toY}`}
         fill="none"
-        stroke="#22d3ee"
+        stroke="rgb(var(--accent))"
         strokeLinecap="round"
         strokeWidth={2}
         strokeDasharray="8 8"
@@ -352,7 +336,7 @@ function FreehandConnectionLine({
       <path
         d={path}
         fill="none"
-        stroke="rgba(34, 211, 238, 0.2)"
+        stroke="rgb(var(--accent) / 0.2)"
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={12}
@@ -360,7 +344,7 @@ function FreehandConnectionLine({
       <path
         d={path}
         fill="none"
-        stroke="#67e8f9"
+        stroke="rgb(var(--accent))"
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={3}
@@ -380,9 +364,16 @@ export function WarMapCanvas() {
   const decisions = useWarRoomStore((state) => state.decisions);
   const selectedNodeId = useWarRoomStore((state) => state.selectedNodeId);
   const layout = useWarRoomStore((state) => state.layout);
+  const warmapDepthPattern = useWarRoomStore((state) => state.warmapDepthPattern);
+  const isSnapEnabled = useWarRoomStore((state) => state.warmapSnapEnabled);
+  const warmapViewports = useWarRoomStore((state) => state.warmapViewports);
   const selectNode = useWarRoomStore((state) => state.selectNode);
   const setActiveWarMapView = useWarRoomStore((state) => state.setActiveWarMapView);
+  const setWarmapSnapEnabled = useWarRoomStore((state) => state.setWarmapSnapEnabled);
+  const setWarmapViewport = useWarRoomStore((state) => state.setWarmapViewport);
   const setNodePosition = useWarRoomStore((state) => state.setNodePosition);
+  const setNodeParent = useWarRoomStore((state) => state.setNodeParent);
+  const setSelectedNodes = useWarRoomStore((state) => state.setSelectedNodes);
   const deleteNode = useWarRoomStore((state) => state.deleteNode);
   const addStoreEdge = useWarRoomStore((state) => state.addEdge);
   const deleteStoreEdge = useWarRoomStore((state) => state.deleteEdge);
@@ -404,7 +395,6 @@ export function WarMapCanvas() {
   const ripplePointsRef = useRef<RipplePoint[]>([]);
   const [isRippling, setIsRippling] = useState(false);
   const [rippleSelectedIds, setRippleSelectedIds] = useState<string[]>([]);
-  const [isSnapEnabled, setIsSnapEnabled] = useState(true);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const copiedSelectionRef = useRef<CopiedWarMapSelection | null>(null);
   const pasteCountRef = useRef(0);
@@ -425,10 +415,6 @@ export function WarMapCanvas() {
     [activeViewNodes],
   );
   const visibleWarmapNodes = useMemo(() => activeViewNodes, [activeViewNodes]);
-  const visibleNodeIds = useMemo(
-    () => new Set(visibleWarmapNodes.map((node) => node.id)),
-    [visibleWarmapNodes],
-  );
   const breadcrumb = useMemo(
     () => activeView?.title ?? "Overview",
     [activeView?.title],
@@ -441,7 +427,25 @@ export function WarMapCanvas() {
         const done = nodeTasks.filter((task) => task.status === "Done").length;
         const blocked = nodeTasks.filter((task) => task.status === "Blocked").length;
         const inProgress = nodeTasks.filter((task) => task.status === "In Progress").length;
-        const linkedCount = new Set([...node.linkedNoteIds, ...node.linkedTaskIds, ...node.linkedDecisionIds]).size;
+        const semanticLinkCount = new Set([...node.linkedNoteIds, ...node.linkedTaskIds, ...node.linkedDecisionIds]).size;
+        const warmapLinkCount = warmapEdges.filter(
+          (edge) => edge.viewId === activeWarMapViewId && (edge.source === node.id || edge.target === node.id),
+        ).length;
+        const connectedSides = warmapEdges.reduce(
+          (counts, edge) => {
+            if (edge.viewId !== activeWarMapViewId) return counts;
+            if (edge.source === node.id) {
+              const sourceHandle = edge.sourceHandle ?? "right";
+              counts[sourceHandle as keyof typeof counts] += 1;
+            }
+            if (edge.target === node.id) {
+              const targetHandle = edge.targetHandle ?? "left";
+              counts[targetHandle as keyof typeof counts] += 1;
+            }
+            return counts;
+          },
+          { top: 0, right: 0, bottom: 0, left: 0 },
+        );
         const normalizedStatus = node.status === "Complete" ? "Completed" : node.status === "Blocked" ? "Has problems" : node.status;
         const statusSymbol =
           normalizedStatus === "Completed" || (nodeTasks.length > 0 && done === nodeTasks.length)
@@ -469,13 +473,18 @@ export function WarMapCanvas() {
             icon: node.icon,
             statusSymbol,
             problemCount: blocked,
-            linkedCount: linkedCount + notes.filter((note) => note.linkedNodeIds.includes(node.id)).length + decisions.filter((decision) => decision.linkedNodeId === node.id).length,
+            linkedCount:
+              semanticLinkCount +
+              notes.filter((note) => note.linkedNodeIds.includes(node.id)).length +
+              decisions.filter((decision) => decision.linkedNodeId === node.id).length +
+              warmapLinkCount,
+            handleConnectionCounts: connectedSides,
             progress: nodeTasks.length ? Math.round((done / nodeTasks.length) * 100) : 0,
             selected: selectedNodeId === node.id || rippleSelectedIds.includes(node.id)
           }
         };
       }),
-    [decisions, notes, rippleSelectedIds, selectedNodeId, tasks, visibleWarmapNodes]
+    [activeWarMapViewId, decisions, notes, rippleSelectedIds, selectedNodeId, tasks, visibleWarmapNodes, warmapEdges]
   );
 
   const flowEdges = useMemo<Edge[]>(
@@ -496,12 +505,14 @@ export function WarMapCanvas() {
             label: edge.label,
             type: edge.waypoints?.length ? "warmapFreehand" : "smoothstep",
             animated: true,
+            zIndex: 10,
+            interactionWidth: SMOOTHSTEP_EDGE_INTERACTION_WIDTH,
             data: { waypoints: edge.waypoints },
-            style: warmapEdgeStyle,
+            style: { ...warmapEdgeStyle, strokeWidth: 2.2 },
           };
         })
-        .filter((edge) => visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target)),
-    [activeWarMapViewId, nodeById, visibleNodeIds, warmapEdges]
+        .filter((edge) => nodeById.has(edge.source) && nodeById.has(edge.target)),
+    [activeWarMapViewId, nodeById, warmapEdges]
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(flowNodes);
@@ -509,12 +520,31 @@ export function WarMapCanvas() {
 
   useEffect(() => setNodes(flowNodes), [flowNodes, setNodes]);
   useEffect(() => setEdges(flowEdges), [flowEdges, setEdges]);
+  useEffect(() => {
+    const ids = rippleSelectedIds.length
+      ? rippleSelectedIds
+      : selectedNodeId
+        ? [selectedNodeId]
+        : [];
+    setSelectedNodes(ids);
+  }, [rippleSelectedIds, selectedNodeId, setSelectedNodes]);
+  useEffect(() => {
+    if (!isEditableView) return;
+
+    const parentAssignments = collectTouchingParentAssignments(activeViewNodes);
+    for (const node of activeViewNodes) {
+      const desiredParentId = parentAssignments.get(node.id);
+      if ((node.parentNodeId ?? undefined) !== desiredParentId) {
+        setNodeParent(node.id, desiredParentId);
+      }
+    }
+  }, [activeViewNodes, isEditableView, setNodeParent]);
 
   const displayEdges = useMemo(
     () =>
       edges.map((edge) =>
         edge.selected
-          ? { ...edge, style: { ...warmapEdgeStyle, stroke: "#f0abfc", strokeWidth: 2.5 } }
+          ? { ...edge, style: { ...warmapEdgeStyle, stroke: "rgb(var(--special))", strokeWidth: 2.5 } }
           : edge,
       ),
     [edges],
@@ -572,9 +602,9 @@ export function WarMapCanvas() {
   }, []);
 
   const toggleSnapMode = useCallback(() => {
-    setIsSnapEnabled((enabled) => !enabled);
+    setWarmapSnapEnabled(!isSnapEnabled);
     setSnapGuides([]);
-  }, []);
+  }, [isSnapEnabled, setWarmapSnapEnabled]);
 
   const addNodeAtViewportCenter = useCallback(() => {
     const canvasRect = canvasRef.current?.getBoundingClientRect();
@@ -612,9 +642,16 @@ export function WarMapCanvas() {
   }, [deleteNode, deleteStoreEdge, edges, nodes, rippleSelectedIds, selectNode, selectedNodeId]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => flowRef.current?.fitView({ padding: 0.2, duration: 180 }), 80);
+    const timer = window.setTimeout(() => {
+      const viewport = warmapViewports[activeWarMapViewId];
+      if (viewport) {
+        void flowRef.current?.setViewport(viewport, { duration: 0 });
+      } else {
+        void flowRef.current?.fitView({ padding: 0.2, duration: 180 });
+      }
+    }, 80);
     return () => window.clearTimeout(timer);
-  }, [activeWarMapViewId, layout.fullscreenPanelId, layout.hiddenPanelIds, layout.panels.activity.size, layout.panels.notebook.size, layout.panels.planning.size, layout.panels.nodeDetail.size]);
+  }, [activeWarMapViewId, layout.fullscreenPanelId, layout.hiddenPanelIds, layout.panels.activity.size, layout.panels.notebook.size, layout.panels.planning.size, layout.panels.nodeDetail.size, warmapViewports]);
 
   useEffect(() => {
     setRippleSelectedIds([]);
@@ -744,6 +781,53 @@ export function WarMapCanvas() {
       if (!canConnectNodes(connection)) return;
       const freehandWaypoints = freehandConnectionRef.current.points;
       const waypoints = freehandWaypoints.length > 0 ? freehandWaypoints : undefined;
+      const selectedNodeIds = rippleSelectedIds.length > 1
+        ? rippleSelectedIds
+        : selectedNodeId
+          ? [selectedNodeId]
+          : [];
+      const fanOutSource = selectedNodeIds.includes(connection.source ?? "") && !selectedNodeIds.includes(connection.target ?? "")
+        ? selectedNodeIds
+        : null;
+      const fanOutTarget = selectedNodeIds.includes(connection.target ?? "") && !selectedNodeIds.includes(connection.source ?? "")
+        ? selectedNodeIds
+        : null;
+
+      if (fanOutSource || fanOutTarget) {
+        const sourceIds = fanOutSource ?? [connection.source];
+        const targetIds = fanOutTarget ?? [connection.target];
+
+        for (const sourceId of sourceIds) {
+          for (const targetId of targetIds) {
+            if (!sourceId || !targetId || sourceId === targetId) continue;
+
+            const sourceNode = nodeById.get(sourceId);
+            const targetNode = nodeById.get(targetId);
+            const routed = routeEdgeBetweenNodes(
+              {
+                id: "",
+                viewId: activeWarMapViewId,
+                source: sourceId,
+                target: targetId,
+                waypoints,
+              },
+              sourceNode,
+              targetNode,
+            );
+
+            addStoreEdge(
+              sourceId,
+              targetId,
+              routed.sourceHandle ?? undefined,
+              routed.targetHandle ?? undefined,
+              waypoints,
+            );
+          }
+        }
+
+        return;
+      }
+
       if (connection.source && connection.target) {
         const sourceNode = nodeById.get(connection.source);
         const targetNode = nodeById.get(connection.target);
@@ -769,7 +853,7 @@ export function WarMapCanvas() {
         );
       }
     },
-    [activeWarMapViewId, addStoreEdge, canConnectNodes, nodeById]
+    [activeWarMapViewId, addStoreEdge, canConnectNodes, nodeById, rippleSelectedIds, selectedNodeId]
   );
 
   const onConnectStart = useCallback((event: MouseEvent | TouchEvent) => {
@@ -861,6 +945,11 @@ export function WarMapCanvas() {
     },
     [isEditableView, selectNode, setNodes, visibleWarmapNodes],
   );
+
+  const clearSelection = useCallback(() => {
+    setRippleSelectedIds([]);
+    selectNode(undefined);
+  }, [selectNode]);
 
   const onPaneMouseDown = useCallback(
     (event: React.MouseEvent) => {
@@ -1018,8 +1107,8 @@ export function WarMapCanvas() {
       setNodePosition(node.id, snapped.position);
       setSnapGuides([]);
 
-      // Auto-bridge: if a currently unconnected node is dropped between two connected nodes,
-      // link it to both ends of the nearest edge segment.
+      // Auto-bridge: if a currently unconnected node is dropped near a connected cluster,
+      // splice it into every nearby edge segment.
       const nodeAlreadyConnected = warmapEdges.some(
         (edge) =>
           edge.viewId === activeWarMapViewId &&
@@ -1036,52 +1125,44 @@ export function WarMapCanvas() {
       });
       const droppedCenter = droppedBounds.center;
 
-      const activeEdges = warmapEdges.filter(
-        (edge) =>
-          edge.viewId === activeWarMapViewId &&
-          edge.source !== node.id &&
-          edge.target !== node.id,
-      );
+      const bridgeCandidates = collectAutoBridgeCandidates({
+        droppedNodeId: node.id,
+        droppedCenter,
+        activeViewId: activeWarMapViewId,
+        edges: warmapEdges,
+        nodesById: nodeById,
+        maxDistance: AUTO_BRIDGE_EDGE_DISTANCE,
+      });
 
-      let nearest:
-        | { sourceId: string; targetId: string; distance: number }
-        | undefined;
+      if (!bridgeCandidates.length) return;
 
-      for (const edge of activeEdges) {
-        const sourceNode = nodeById.get(edge.source);
-        const targetNode = nodeById.get(edge.target);
-        if (!sourceNode || !targetNode) continue;
-
-        const sourceCenter = getNodeBounds(sourceNode).center;
-        const targetCenter = getNodeBounds(targetNode).center;
-        const distance = pointToSegmentDistance(droppedCenter, sourceCenter, targetCenter);
-
-        if (distance <= AUTO_BRIDGE_EDGE_DISTANCE && (!nearest || distance < nearest.distance)) {
-          nearest = {
-            sourceId: edge.source,
-            targetId: edge.target,
-            distance,
-          };
+      const created = new Set<string>();
+      for (const candidate of bridgeCandidates) {
+        const sourceKey = `${candidate.sourceId}->${node.id}`;
+        const targetKey = `${node.id}->${candidate.targetId}`;
+        if (!created.has(sourceKey)) {
+          created.add(sourceKey);
+          if (!warmapEdges.some(
+            (edge) =>
+              edge.viewId === activeWarMapViewId &&
+              edge.source === candidate.sourceId &&
+              edge.target === node.id,
+          )) {
+            addStoreEdge(candidate.sourceId, node.id);
+          }
+        }
+        if (!created.has(targetKey)) {
+          created.add(targetKey);
+          if (!warmapEdges.some(
+            (edge) =>
+              edge.viewId === activeWarMapViewId &&
+              edge.source === node.id &&
+              edge.target === candidate.targetId,
+          )) {
+            addStoreEdge(node.id, candidate.targetId);
+          }
         }
       }
-
-      if (!nearest) return;
-
-      const hasSourceToNode = warmapEdges.some(
-        (edge) =>
-          edge.viewId === activeWarMapViewId &&
-          edge.source === nearest.sourceId &&
-          edge.target === node.id,
-      );
-      const hasNodeToTarget = warmapEdges.some(
-        (edge) =>
-          edge.viewId === activeWarMapViewId &&
-          edge.source === node.id &&
-          edge.target === nearest.targetId,
-      );
-
-      if (!hasSourceToNode) addStoreEdge(nearest.sourceId, node.id);
-      if (!hasNodeToTarget) addStoreEdge(node.id, nearest.targetId);
     },
     [activeWarMapViewId, addStoreEdge, getSnappedNodePosition, nodeById, setNodePosition, warmapEdges],
   );
@@ -1090,6 +1171,63 @@ export function WarMapCanvas() {
     () => ripplePoints.map((point) => `${Math.round(point.x)},${Math.round(point.y)}`).join(" "),
     [ripplePoints],
   );
+
+  const depthBackgrounds = useMemo(() => {
+    if (warmapDepthPattern === "lines") {
+      return [
+        {
+          key: "major-lines",
+          variant: BackgroundVariant.Lines,
+          gap: 144,
+          size: 1.25,
+          color: "rgb(var(--warmap-depth-major) / 0.42)",
+        },
+        {
+          key: "minor-lines",
+          variant: BackgroundVariant.Lines,
+          gap: 24,
+          size: 0.45,
+          color: "rgb(var(--warmap-depth-minor) / 0.26)",
+        },
+      ];
+    }
+
+    if (warmapDepthPattern === "grid") {
+      return [
+        {
+          key: "major-cross",
+          variant: BackgroundVariant.Cross,
+          gap: 120,
+          size: 1.25,
+          color: "rgb(var(--warmap-depth-major) / 0.44)",
+        },
+        {
+          key: "minor-dots",
+          variant: BackgroundVariant.Dots,
+          gap: 18,
+          size: 0.58,
+          color: "rgb(var(--warmap-depth-minor) / 0.28)",
+        },
+      ];
+    }
+
+    return [
+      {
+        key: "major-dots",
+        variant: BackgroundVariant.Dots,
+        gap: 84,
+        size: 1.05,
+        color: "rgb(var(--warmap-depth-major) / 0.36)",
+      },
+      {
+        key: "minor-dots",
+        variant: BackgroundVariant.Dots,
+        gap: 18,
+        size: 0.62,
+        color: "rgb(var(--warmap-depth-minor) / 0.30)",
+      },
+    ];
+  }, [warmapDepthPattern]);
 
   const snapGuidePositions = useMemo(() => {
     const canvasRect = canvasRef.current?.getBoundingClientRect();
@@ -1112,57 +1250,58 @@ export function WarMapCanvas() {
 
   return (
     <main ref={canvasRef} className="relative h-full min-h-0 bg-board-950" onContextMenu={(event) => event.preventDefault()} onMouseDown={onPaneMouseDown}>
-      <div className="absolute left-4 top-3 z-10 flex max-w-[calc(100%-220px)] items-center gap-2 rounded border border-slate-800 bg-board-900/90 px-3 py-2 backdrop-blur">
-        <div className="min-w-[160px]">
-          <div className="text-[11px] uppercase text-slate-500">WarMap Canvas</div>
-          <div className="truncate text-sm font-semibold text-slate-100">{breadcrumb}</div>
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto flex min-w-[260px] max-w-full flex-1 items-center gap-2 overflow-x-auto rounded border border-slate-800 bg-board-900/90 px-3 py-2 backdrop-blur">
+          <div className="min-w-[140px]">
+            <div className="text-[11px] uppercase text-slate-500">WarMap Canvas</div>
+            <div className="truncate text-sm font-semibold text-slate-100">{breadcrumb}</div>
+          </div>
+          <div className="mx-1 h-7 w-px shrink-0 bg-slate-800" />
+          <ViewSwitcher
+            activeViewId={activeWarMapViewId}
+            views={warMapViews}
+            onSelect={(viewId) => setActiveWarMapView(viewId)}
+          />
+          <div className="mx-1 h-7 w-px shrink-0 bg-slate-800" />
+          <div className="hidden whitespace-nowrap text-[11px] text-slate-500 xl:block">{project.stage} / {project.progress}% progress</div>
+          <div className="hidden whitespace-nowrap text-[11px] text-slate-500 2xl:block">{isEditableView ? "Right-click drag selects nodes / Ctrl+C copies" : "This map tab is reserved for a future build"}</div>
         </div>
-        <div className="mx-1 h-7 w-px bg-slate-800" />
-        <ViewSwitcher
-          activeViewId={activeWarMapViewId}
-          views={warMapViews}
-          onSelect={(viewId) => setActiveWarMapView(viewId)}
-        />
-        <div className="mx-1 h-7 w-px bg-slate-800" />
-        <div className="hidden text-[11px] text-slate-500 xl:block">{project.stage} / {project.progress}% progress</div>
-        <div className="hidden text-[11px] text-slate-500 2xl:block">{isEditableView ? "Right-click drag selects nodes / Ctrl+C copies" : "This map tab is reserved for a future build"}</div>
-      </div>
-      {isEditableView && (
-        <div className="absolute right-4 top-16 z-10 flex items-center gap-2 text-[11px] text-slate-500">
-          <span>Visible nodes: {visibleWarmapNodes.length}</span>
+        <div className="pointer-events-auto ml-auto flex max-w-full flex-nowrap items-center justify-end gap-2 overflow-x-auto">
+          {isEditableView && (
+            <>
+              <span className="shrink-0 rounded bg-board-900/90 px-2 py-1 text-[11px] text-slate-500 backdrop-blur">
+                {visibleWarmapNodes.length} nodes
+              </span>
+              <ControlButton variant="ghost" onClick={undo} disabled={undoStack.length === 0} title="Undo (Ctrl+Z)" className="shrink-0 px-3 disabled:cursor-not-allowed disabled:opacity-40">
+                <Undo2 size={14} />
+              </ControlButton>
+              <ControlButton variant="ghost" onClick={redo} disabled={redoStack.length === 0} title="Redo (Ctrl+Y)" className="shrink-0 px-3 disabled:cursor-not-allowed disabled:opacity-40">
+                <Redo2 size={14} />
+              </ControlButton>
+              <ControlButton onClick={addNodeAtViewportCenter} title="Add node to Overview" className="shrink-0 px-3">
+                <Plus size={14} /> Node
+              </ControlButton>
+              <ControlButton variant="ghost" onClick={fitWarMapView} title="Fit Overview into view" className="shrink-0 px-3">
+                <Scan size={14} /> Fit
+              </ControlButton>
+              <ControlButton
+                variant={isSnapEnabled ? "default" : "ghost"}
+                onClick={toggleSnapMode}
+                aria-pressed={isSnapEnabled}
+                title={isSnapEnabled ? "Turn snap mode off" : "Turn snap mode on"}
+                className="shrink-0 px-3"
+              >
+                <Magnet size={14} /> Snap
+              </ControlButton>
+            </>
+          )}
+          <ControlButton variant="ghost" onClick={() => setFullscreenPanel("warmap")} title="Fullscreen WarMap" className="shrink-0 px-3">
+            <Maximize2 size={14} />
+          </ControlButton>
+          <ControlButton variant="ghost" onClick={() => hidePanel("warmap")} title="Hide WarMap panel" className="shrink-0 px-3">
+            <X size={14} />
+          </ControlButton>
         </div>
-      )}
-      <div className="absolute right-4 top-3 z-10 flex gap-2">
-        {isEditableView && (
-          <>
-            <ControlButton variant="ghost" onClick={undo} disabled={undoStack.length === 0} title="Undo (Ctrl+Z)" className="disabled:opacity-40 disabled:cursor-not-allowed">
-              <Undo2 size={14} />
-            </ControlButton>
-            <ControlButton variant="ghost" onClick={redo} disabled={redoStack.length === 0} title="Redo (Ctrl+Y)" className="disabled:opacity-40 disabled:cursor-not-allowed">
-              <Redo2 size={14} />
-            </ControlButton>
-            <ControlButton onClick={addNodeAtViewportCenter} title="Add node to Overview">
-              <Plus size={14} /> Node
-            </ControlButton>
-            <ControlButton variant="ghost" onClick={fitWarMapView} title="Fit Overview into view">
-              <Scan size={14} /> Fit
-            </ControlButton>
-            <ControlButton
-              variant={isSnapEnabled ? "default" : "ghost"}
-              onClick={toggleSnapMode}
-              aria-pressed={isSnapEnabled}
-              title={isSnapEnabled ? "Turn snap mode off" : "Turn snap mode on"}
-            >
-              <Magnet size={14} /> Snap
-            </ControlButton>
-          </>
-        )}
-        <ControlButton variant="ghost" onClick={() => setFullscreenPanel("warmap")} title="Fullscreen WarMap">
-          <Maximize2 size={14} />
-        </ControlButton>
-        <ControlButton variant="ghost" onClick={() => hidePanel("warmap")} title="Hide WarMap panel">
-          <X size={14} />
-        </ControlButton>
       </div>
       {isEditableView ? (
         <ReactFlow
@@ -1178,7 +1317,16 @@ export function WarMapCanvas() {
           isValidConnection={canConnectNodes}
           connectionLineComponent={connectionLineComponent}
           connectionMode={ConnectionMode.Loose}
-          onInit={(instance) => { flowRef.current = instance; }}
+          connectionRadius={30}
+          onInit={(instance) => {
+            flowRef.current = instance;
+            const viewport = warmapViewports[activeWarMapViewId];
+            if (viewport) void instance.setViewport(viewport, { duration: 0 });
+          }}
+          onMoveEnd={(_event, viewport) =>
+            setWarmapViewport(activeWarMapViewId, viewport)
+          }
+          onPaneClick={clearSelection}
           onNodeClick={(event, node) => {
             if (event.button !== 0) return;
 
@@ -1198,17 +1346,25 @@ export function WarMapCanvas() {
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           panOnDrag={[0, 1]}
-          fitView
+          fitView={!warmapViewports[activeWarMapViewId]}
           fitViewOptions={{ padding: 0.2 }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={18} size={0.65} color="rgba(148,163,184,0.24)" />
-          <MiniMap pannable zoomable nodeStrokeWidth={2} maskColor="rgba(5,7,13,0.72)" nodeColor="#101827" />
+          {depthBackgrounds.map((layer) => (
+            <Background
+              key={layer.key}
+              variant={layer.variant}
+              gap={layer.gap}
+              size={layer.size}
+              color={layer.color}
+            />
+          ))}
+          <MiniMap pannable zoomable nodeStrokeWidth={2} maskColor="rgb(var(--warmap-minimap-mask) / 0.78)" nodeColor="rgb(var(--warmap-minimap-node))" />
           <Controls />
         </ReactFlow>
       ) : (
         <div className="flex h-full min-h-0 items-center justify-center bg-board-950 px-6 text-center">
           <div className="rounded border border-dashed border-slate-700 bg-board-900/70 px-8 py-7">
-            <Construction className="mx-auto mb-3 text-amber-200" size={32} />
+            <Construction className="mx-auto mb-3 text-warning-200" size={32} />
             <div className="text-sm font-semibold text-slate-100">Under Construction</div>
             <div className="mt-1 text-xs text-slate-500">{breadcrumb} will get its own workspace later.</div>
           </div>
@@ -1220,14 +1376,14 @@ export function WarMapCanvas() {
             guide.axis === "x" ? (
               <div
                 key={`${guide.axis}-${guide.value}`}
-                className="absolute top-0 h-full w-px bg-cyan-300/65 shadow-[0_0_12px_rgba(103,232,249,0.5)]"
-                style={{ left: guide.value }}
+                className="absolute top-0 h-full w-px bg-accent-300/65"
+                style={{ left: guide.value, boxShadow: "0 0 12px rgb(var(--accent) / 0.5)" }}
               />
             ) : (
               <div
                 key={`${guide.axis}-${guide.value}`}
-                className="absolute left-0 h-px w-full bg-cyan-300/65 shadow-[0_0_12px_rgba(103,232,249,0.5)]"
-                style={{ top: guide.value }}
+                className="absolute left-0 h-px w-full bg-accent-300/65"
+                style={{ top: guide.value, boxShadow: "0 0 12px rgb(var(--accent) / 0.5)" }}
               />
             ),
           )}
@@ -1235,9 +1391,9 @@ export function WarMapCanvas() {
       )}
       {isRippling && ripplePoints.length > 1 && (
         <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full" aria-hidden="true">
-          <polyline points={ripplePath} fill="none" stroke="rgba(34, 211, 238, 0.18)" strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
-          <polyline points={ripplePath} fill="none" stroke="rgba(56, 189, 248, 0.95)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="14 10" />
-          <polyline points={ripplePath} fill="none" stroke="rgba(255, 255, 255, 0.28)" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="3 12" />
+          <polyline points={ripplePath} fill="none" stroke="rgb(var(--accent) / 0.18)" strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points={ripplePath} fill="none" stroke="rgb(var(--accent) / 0.95)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="14 10" />
+          <polyline points={ripplePath} fill="none" stroke="rgb(var(--slate-100) / 0.45)" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="3 12" />
         </svg>
       )}
     </main>
@@ -1261,7 +1417,7 @@ function ViewSwitcher({
           onClick={() => onSelect(view.id)}
           className={
             activeViewId === view.id
-              ? "h-7 rounded border border-cyan-400/35 bg-cyan-400/10 px-2 text-[11px] font-medium text-cyan-100"
+              ? "h-7 rounded border border-accent-400/35 bg-accent-400/10 px-2 text-[11px] font-medium text-accent-100"
               : "h-7 rounded border border-slate-800 bg-board-950/70 px-2 text-[11px] text-slate-400 hover:border-slate-600 hover:text-slate-100"
           }
           title={view.description}
@@ -1271,15 +1427,6 @@ function ViewSwitcher({
       ))}
     </div>
   );
-}
-
-function pointToSegmentDistance(point: { x: number; y: number }, start: { x: number; y: number }, end: { x: number; y: number }) {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  if (dx === 0 && dy === 0) return Math.hypot(point.x - start.x, point.y - start.y);
-  const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy)));
-  const projection = { x: start.x + t * dx, y: start.y + t * dy };
-  return Math.hypot(point.x - projection.x, point.y - projection.y);
 }
 
 function nodeIntersectsPolygon(bounds: NodeBounds, polygon: Array<{ x: number; y: number }>) {

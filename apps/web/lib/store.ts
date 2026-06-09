@@ -6,6 +6,7 @@ import { starterDocument } from "./starter-data";
 import {
   ActivityEvent,
   ActivityFilter,
+  AuditEventKind,
   ApiEnvironmentRecord,
   ApiRequirement,
   ApiRequirementSuggestion,
@@ -18,6 +19,7 @@ import {
   BackendStorageProfile,
   BackendUsageSnapshot,
   defaultWarMapViews,
+  defaultWorkspaceSession,
   CaptureType,
   defaultWorkspaceLayout,
   Decision,
@@ -31,6 +33,7 @@ import {
   FrontendStatus,
   FrontendSuggestion,
   FrontendVisualSystemItem,
+  HistoryMilestoneKind,
   Note,
   NoteCategory,
   NotebookSurfaceId,
@@ -42,14 +45,21 @@ import {
   Project,
   ProjectIndex,
   ProjectRecord,
+  ProjectExportEnvelopeV2,
+  ProjectImportPreview,
+  ProjectImportResolution,
   Task,
   TaskStatus,
   WarMapEdge,
   WarMapNode,
   WarMapViewId,
   WarRoomDocument,
+  UITheme,
+  WarMapViewport,
+  WarmapDepthPattern,
 } from "./types";
 import { nowIso, uid } from "./utils";
+import { auditCsv, coreSnapshot, eventKindFromLegacy, sessionIdFor } from "./history-utils";
 import {
   deleteRawProjectDocument,
   loadRawDocument,
@@ -59,10 +69,39 @@ import {
   saveRawProjectIndex,
 } from "./storage-adapter";
 import { normalizeNodeSize } from "./node-size";
+import {
+  buildProjectExport,
+  parseProjectImportArtifact,
+  parseProjectJsonImport,
+} from "./project-transfer";
 
 const legacyStorageKey = "dev-warroom-document-v1";
 const projectIndexKey = "dev-warroom-project-index-v1";
 const projectDocumentPrefix = "dev-warroom-project-document-v1:";
+const uiThemeKey = "dev-warroom-ui-theme";
+const warmapDepthPatternKey = "dev-warroom-warmap-depth-pattern";
+
+function loadInitialUITheme(): UITheme {
+  if (typeof window === "undefined") return "dark";
+  try {
+    const stored = localStorage.getItem(uiThemeKey);
+    if (stored === "dark" || stored === "light" || stored === "professional" || stored === "bloomberg") {
+      return stored;
+    }
+  } catch {}
+  return "dark";
+}
+
+function loadInitialWarmapDepthPattern(): WarmapDepthPattern {
+  if (typeof window === "undefined") return "dots";
+  try {
+    const stored = localStorage.getItem(warmapDepthPatternKey);
+    if (stored === "dots" || stored === "lines" || stored === "grid") {
+      return stored;
+    }
+  } catch {}
+  return "dots";
+}
 
 function projectDocumentKey(projectId: string) {
   return `${projectDocumentPrefix}${projectId}`;
@@ -93,6 +132,12 @@ type LoadProjectIndexResult = {
   warning?: string;
 };
 
+type PendingProjectImport = {
+  token: string;
+  document: WarRoomDocument;
+  preview: ProjectImportPreview;
+};
+
 type WarRoomState = WarRoomDocument & {
   hydrated: boolean;
   projects: ProjectRecord[];
@@ -100,21 +145,45 @@ type WarRoomState = WarRoomDocument & {
   startMenuOpen: boolean;
   projectSearch: string;
   selectedCategory: NoteCategory;
+  historyContextCategory?: NoteCategory;
   activeWarMapViewId: WarMapViewId;
   activeNotebookSurface: NotebookSurfaceId;
   selectedNoteId?: string;
   selectedNodeId?: string;
+  selectedNodeIds: string[];
   noteSearch: string;
   noteTypeFilter: CaptureType | "All";
   activityFilter: ActivityFilter;
+  currentRoute: string;
+  warmapSnapEnabled: boolean;
+  warmapViewports: Partial<Record<WarMapViewId, WarMapViewport>>;
   persistenceStatus: PersistenceStatus;
   lastSavedAt?: string;
   dirty: boolean;
   lastError?: string;
   storageNotice?: StoreNotice;
   saveVersion: number;
+  uiTheme: UITheme;
+  warmapDepthPattern: WarmapDepthPattern;
+  pendingProjectImport?: PendingProjectImport;
+  setUITheme: (theme: UITheme) => void;
+  setWarmapDepthPattern: (pattern: WarmapDepthPattern) => void;
+  setCurrentRoute: (route: string) => void;
+  setWarmapSnapEnabled: (enabled: boolean) => void;
+  setWarmapViewport: (viewId: WarMapViewId, viewport: WarMapViewport) => void;
   hydrate: () => Promise<void>;
+  buildFullProjectExport: () => ProjectExportEnvelopeV2;
+  buildAiSnapshotExport: () => ProjectExportEnvelopeV2;
+  previewProjectImport: (input: {
+    filename: string;
+    bytes: Uint8Array;
+  }) => Promise<ProjectImportPreview>;
+  commitProjectImport: (
+    resolution: ProjectImportResolution,
+  ) => Promise<ImportProjectResult>;
+  clearProjectImportPreview: () => void;
   exportDocument: () => string;
+  exportAuditLog: (format: "json" | "csv") => string;
   openProject: (projectId: string) => Promise<void>;
   createProject: (
     input?: Partial<Pick<Project, "name" | "description" | "stage">>,
@@ -137,6 +206,7 @@ type WarRoomState = WarRoomDocument & {
   setNodeDetailMode: (mode: NodeDetailMode) => void;
   resetLayout: () => void;
   selectNode: (id?: string) => void;
+  setSelectedNodes: (ids: string[]) => void;
   setActiveWarMapView: (viewId: WarMapViewId) => void;
   openNotebookCategory: (category: NoteCategory) => void;
   setSelectedCategory: (category: NoteCategory) => void;
@@ -145,6 +215,10 @@ type WarRoomState = WarRoomDocument & {
   setNoteSearch: (value: string) => void;
   setNoteTypeFilter: (value: CaptureType | "All") => void;
   setActivityFilter: (value: ActivityFilter) => void;
+  createCheckpoint: (label: string, milestone?: HistoryMilestoneKind) => string;
+  restoreCheckpoint: (id: string) => void;
+  restoreDeletedItem: (eventId: string) => void;
+  previewCheckpoint: (id: string) => WarRoomDocument["historyCheckpoints"][number]["snapshot"] | undefined;
   updateProject: (
     patch: Partial<
       Pick<Project, "name" | "description" | "stage" | "progress">
@@ -158,6 +232,7 @@ type WarRoomState = WarRoomDocument & {
   deleteNote: (id: string) => void;
   addTask: (input: Partial<Task> & Pick<Task, "title">) => void;
   updateTask: (id: string, patch: Partial<Task>) => void;
+  deleteTask: (id: string) => void;
   moveTask: (
     id: string,
     patch: Pick<Partial<Task>, "status" | "assignedRoleId" | "sortOrder">,
@@ -178,6 +253,7 @@ type WarRoomState = WarRoomDocument & {
   markTaskAgentReady: (id: string, ready: boolean) => void;
   addDecision: (input: Partial<Decision> & Pick<Decision, "title">) => void;
   updateDecision: (id: string, patch: Partial<Decision>) => void;
+  deleteDecision: (id: string) => void;
   addApiRequirement: (
     input: Partial<ApiRequirement> & Pick<ApiRequirement, "name">,
   ) => string;
@@ -338,14 +414,46 @@ function cloneStarter(): WarRoomDocument {
 
 function resetUiState() {
   return {
-    selectedCategory: "Original Idea" as NoteCategory,
-    activeWarMapViewId: "overview" as WarMapViewId,
-    activeNotebookSurface: "WarMap" as NotebookSurfaceId,
+    selectedCategory: defaultWorkspaceSession.selectedCategory,
+    historyContextCategory: undefined,
+    activeWarMapViewId: defaultWorkspaceSession.activeWarMapViewId,
+    activeNotebookSurface: defaultWorkspaceSession.activeNotebookSurface,
     selectedNoteId: undefined,
     selectedNodeId: undefined,
-    noteSearch: "",
-    noteTypeFilter: "All" as CaptureType | "All",
-    activityFilter: "All" as ActivityFilter,
+    selectedNodeIds: [],
+    noteSearch: defaultWorkspaceSession.noteSearch,
+    noteTypeFilter: defaultWorkspaceSession.noteTypeFilter,
+    activityFilter: defaultWorkspaceSession.activityFilter,
+    currentRoute: defaultWorkspaceSession.route,
+    warmapSnapEnabled: defaultWorkspaceSession.warmapSnapEnabled,
+    warmapViewports: defaultWorkspaceSession.warmapViewports,
+    undoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
+    redoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
+  };
+}
+
+function uiStateFromDocument(document: WarRoomDocument) {
+  const session = document.workspaceSession;
+  return {
+    selectedCategory: session.selectedCategory,
+    historyContextCategory: undefined,
+    activeWarMapViewId: session.activeWarMapViewId,
+    activeNotebookSurface: session.activeNotebookSurface,
+    selectedNoteId: document.notes.some((note) => note.id === session.selectedNoteId)
+      ? session.selectedNoteId
+      : undefined,
+    selectedNodeId: document.nodes.some((node) => node.id === session.selectedNodeId)
+      ? session.selectedNodeId
+      : undefined,
+    selectedNodeIds: [],
+    noteSearch: session.noteSearch,
+    noteTypeFilter: session.noteTypeFilter,
+    activityFilter: session.activityFilter,
+    currentRoute: session.route,
+    uiTheme: session.uiTheme,
+    warmapDepthPattern: session.warmapDepthPattern,
+    warmapSnapEnabled: session.warmapSnapEnabled,
+    warmapViewports: session.warmapViewports,
     undoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
     redoStack: [] as Array<{ nodes: WarMapNode[]; edges: WarMapEdge[] }>,
   };
@@ -521,25 +629,29 @@ export function parseStoredDocument(raw: string): WarRoomDocument | undefined {
 export function parseProjectImport(content: string):
   | { ok: true; document: WarRoomDocument }
   | { ok: false; error: string } {
-  let json: unknown;
   try {
-    json = JSON.parse(content);
+    const parsed = parseProjectJsonImport("import.json", content);
+    if (parsed.preview.errors.length) {
+      return {
+        ok: false,
+        error: `Import failed: ${parsed.preview.errors[0]}`,
+      };
+    }
+    return { ok: true, document: normalizeDocument(parsed.document) };
   } catch {
-    return {
-      ok: false,
-      error: "Import failed: the selected file is not valid JSON.",
-    };
-  }
-
-  const parsed = documentSchema.safeParse(json);
-  if (!parsed.success) {
+    try {
+      JSON.parse(content);
+    } catch {
+      return {
+        ok: false,
+        error: "Import failed: the selected file is not valid JSON.",
+      };
+    }
     return {
       ok: false,
       error: "Import failed: JSON does not match the WarRoom project schema.",
     };
   }
-
-  return { ok: true, document: normalizeDocument(parsed.data) };
 }
 
 function withProjectRecord(
@@ -558,8 +670,42 @@ function withProjectRecord(
 
 function persistenceErrorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Event) {
+    const eventType = error.type?.trim();
+    return eventType
+      ? `${fallback} (${eventType} event)`
+      : fallback;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message?: unknown }).message === "string" &&
+    (error as { message: string }).message
+  ) {
+    return (error as { message: string }).message;
+  }
   if (typeof error === "string" && error) return error;
   return fallback;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function persistWithRetry(
@@ -684,8 +830,25 @@ function toDocument(state: WarRoomState): WarRoomDocument {
     backendUsageSnapshots: state.backendUsageSnapshots,
     backendReliabilitySignals: state.backendReliabilitySignals,
     activities: state.activities,
+    historyCheckpoints: state.historyCheckpoints,
+    recycleBin: state.recycleBin,
     roles: state.roles,
     layout: state.layout,
+    workspaceSession: {
+      route: state.currentRoute,
+      selectedCategory: state.selectedCategory,
+      activeWarMapViewId: state.activeWarMapViewId,
+      activeNotebookSurface: state.activeNotebookSurface,
+      selectedNoteId: state.selectedNoteId,
+      selectedNodeId: state.selectedNodeId,
+      noteSearch: state.noteSearch,
+      noteTypeFilter: state.noteTypeFilter,
+      activityFilter: state.activityFilter,
+      uiTheme: state.uiTheme,
+      warmapDepthPattern: state.warmapDepthPattern,
+      warmapSnapEnabled: state.warmapSnapEnabled,
+      warmapViewports: state.warmapViewports,
+    },
   };
 }
 
@@ -731,6 +894,41 @@ export function normalizeDocument(document: WarRoomDocument): WarRoomDocument {
       viewId: edge.viewId ?? ("overview" as WarMapViewId),
     })),
     apiRequirements: document.apiRequirements.map(normalizeApiRequirement),
+    activities: document.activities.map((event, index, events) => ({
+      ...event,
+      eventKind: eventKindFromLegacy(event),
+      source: event.source ?? "Manual",
+      impact: event.impact ?? "Low",
+      sessionId:
+        event.sessionId ??
+        sessionIdFor(event.timestamp, events[index + 1]),
+      entities:
+        event.entities ??
+        (event.relatedObjectId
+          ? [
+              {
+                kind:
+                  eventKindFromLegacy(event) === "Note"
+                    ? "note"
+                    : eventKindFromLegacy(event) === "Task"
+                      ? "task"
+                      : eventKindFromLegacy(event) === "Decision"
+                        ? "decision"
+                        : eventKindFromLegacy(event) === "WarMap"
+                          ? "node"
+                          : "project",
+                id: event.relatedObjectId,
+                label: event.title,
+              },
+            ]
+          : []),
+    })),
+    historyCheckpoints: document.historyCheckpoints ?? [],
+    recycleBin: document.recycleBin ?? [],
+    workspaceSession: {
+      ...defaultWorkspaceSession,
+      ...(document.workspaceSession ?? {}),
+    },
   };
 }
 
@@ -738,18 +936,142 @@ function appendActivity(
   document: WarRoomDocument,
   activity: Omit<ActivityEvent, "id" | "timestamp">,
 ): WarRoomDocument {
+  const timestamp = nowIso();
+  const previous = document.activities[0];
+  const eventKind = activity.eventKind ?? eventKindForActivityType(activity.type);
+  const canCoalesce =
+    Boolean(activity.coalesceKey) &&
+    previous?.coalesceKey === activity.coalesceKey &&
+    Date.parse(timestamp) - Date.parse(previous.timestamp) <= 5 * 60 * 1000;
+
+  if (canCoalesce && previous) {
+    const merged: ActivityEvent = {
+      ...previous,
+      ...activity,
+      id: previous.id,
+      timestamp,
+      startedAt: previous.startedAt ?? previous.timestamp,
+      sessionId: previous.sessionId,
+      before: previous.before ?? activity.before,
+      after: activity.after ?? previous.after,
+      changeCount: (previous.changeCount ?? 1) + 1,
+      summary: summarizePatch(
+        auditLabel(eventKind),
+        previous.before ?? {},
+        activity.after ?? previous.after ?? {},
+      ),
+    };
+    return {
+      ...document,
+      activities: [merged, ...document.activities.slice(1)],
+      project: { ...document.project, updatedAt: timestamp },
+    };
+  }
+
+  const event: ActivityEvent = {
+    id: uid("activity"),
+    timestamp,
+    eventKind,
+    source: "Manual",
+    impact: "Low",
+    sessionId: sessionIdFor(timestamp, previous),
+    startedAt: timestamp,
+    changeCount: 1,
+    ...activity,
+  };
   return {
     ...document,
-    activities: [
-      {
-        id: uid("activity"),
-        timestamp: nowIso(),
-        ...activity,
-      },
-      ...document.activities,
-    ].slice(0, 120),
-    project: { ...document.project, updatedAt: nowIso() },
+    activities: [event, ...document.activities].slice(0, 500),
+    project: { ...document.project, updatedAt: timestamp },
   };
+}
+
+function auditLabel(kind: AuditEventKind) {
+  if (kind === "WarMap") return "WarMap node";
+  if (kind === "Import/Export") return "Project";
+  return kind;
+}
+
+function eventKindForActivityType(type: ActivityEvent["type"]): AuditEventKind {
+  if (type === "Notes" || type === "Research") return "Note";
+  if (type === "Tasks" || type === "Bugs") return "Task";
+  if (type === "Decisions") return "Decision";
+  if (type === "WarMap changes") return "WarMap";
+  return "Import/Export";
+}
+
+function milestoneLabel(milestone: HistoryMilestoneKind) {
+  if (milestone === "planning-review") return "planning review";
+  return milestone;
+}
+
+function snapshotCounts(snapshot: Pick<WarRoomDocument, "notes" | "tasks" | "decisions" | "nodes" | "edges">) {
+  return {
+    notes: snapshot.notes.length,
+    tasks: snapshot.tasks.length,
+    decisions: snapshot.decisions.length,
+    nodes: snapshot.nodes.length,
+    edges: snapshot.edges.length,
+  };
+}
+
+const auditFieldNames = [
+  "title",
+  "body",
+  "description",
+  "comments",
+  "summary",
+  "reason",
+  "alternatives",
+  "status",
+  "priority",
+  "category",
+  "type",
+  "tags",
+  "important",
+  "assignedRoleId",
+  "agentObjective",
+  "agentContext",
+  "acceptanceCriteria",
+  "filesHint",
+  "riskLevel",
+  "estimate",
+  "linkedNodeId",
+  "linkedNodeIds",
+  "linkedNoteIds",
+  "linkedTaskIds",
+  "linkedDecisionIds",
+  "parentNodeId",
+  "position",
+  "color",
+  "shape",
+  "size",
+] as const;
+
+function auditFields(value: object) {
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(
+    auditFieldNames
+      .filter((key) => Object.prototype.hasOwnProperty.call(record, key))
+      .map((key) => [key, structuredClone(record[key])]),
+  );
+}
+
+function summarizePatch(label: string, before: object, after: object) {
+  const previous = auditFields(before);
+  const next = auditFields(after);
+  const changed = Object.keys(next).filter(
+    (key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key]),
+  );
+  const preferred = ["status", "priority", "assignedRoleId", "title", "category"];
+  const key = preferred.find((candidate) => changed.includes(candidate)) ?? changed[0];
+  if (!key) return `${label} details saved`;
+  const from = previous[key];
+  const to = next[key];
+  if (typeof from === "string" && typeof to === "string") {
+    return `${key}: ${from || "empty"} -> ${to || "empty"}`;
+  }
+  return `${label} ${key} changed`;
 }
 
 function scheduleProjectPersistence(
@@ -826,6 +1148,36 @@ function saveMutation(
   return { ...next, ...persistActiveProject(state, next) };
 }
 
+function saveWorkspaceState(
+  state: WarRoomState,
+  patch: Partial<
+    Pick<
+      WarRoomState,
+      | "selectedCategory"
+      | "activeWarMapViewId"
+      | "activeNotebookSurface"
+      | "selectedNoteId"
+      | "selectedNodeId"
+      | "noteSearch"
+      | "noteTypeFilter"
+      | "activityFilter"
+      | "currentRoute"
+      | "uiTheme"
+      | "warmapDepthPattern"
+      | "warmapSnapEnabled"
+      | "warmapViewports"
+    >
+  >,
+): Partial<WarRoomState> {
+  const nextState = { ...state, ...patch };
+  const document = toDocument(nextState);
+  return {
+    ...patch,
+    workspaceSession: document.workspaceSession,
+    ...persistActiveProject(state, document),
+  };
+}
+
 function apiRequirementMatchesSuggestion(
   requirement: ApiRequirement,
   suggestion: ApiRequirementSuggestion,
@@ -867,14 +1219,27 @@ function saveLayout(
   patch: Partial<WarRoomDocument["layout"]>,
 ): Partial<WarRoomState> {
   const nextLayout = { ...state.layout, ...patch };
-  const next = {
-    ...toDocument(state),
-    layout: nextLayout,
-    project: { ...state.project, updatedAt: nowIso() },
-  };
+  const next = appendActivity(
+    {
+      ...toDocument(state),
+      layout: nextLayout,
+      project: { ...state.project, updatedAt: nowIso() },
+    },
+    {
+      type: "Versions",
+      eventKind: "Layout",
+      source: "System",
+      coalesceKey: "layout:workspace",
+      title: "Updated workspace layout",
+      description: "Panel arrangement changed",
+      summary: "Workspace panel sizes or visibility changed",
+      entities: [{ kind: "layout", id: "workspace", label: "Workspace layout" }],
+      before: structuredClone(state.layout) as unknown as Record<string, unknown>,
+      after: structuredClone(nextLayout) as unknown as Record<string, unknown>,
+    },
+  );
   return {
-    layout: nextLayout,
-    project: next.project,
+    ...next,
     ...persistActiveProject(state, next),
   };
 }
@@ -1132,63 +1497,138 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   activeNotebookSurface: "WarMap",
   selectedNoteId: undefined,
   selectedNodeId: undefined,
+  selectedNodeIds: [],
   noteSearch: "",
   noteTypeFilter: "All",
   activityFilter: "All",
+  currentRoute: "/",
+  warmapSnapEnabled: true,
+  warmapViewports: {},
   ...resetPersistenceState(),
   undoStack: [],
   redoStack: [],
+  uiTheme: loadInitialUITheme(),
+  warmapDepthPattern: loadInitialWarmapDepthPattern(),
+  setUITheme: (theme) => {
+    set((state) => saveWorkspaceState(state, { uiTheme: theme }));
+    if (typeof window !== "undefined") {
+      try { localStorage.setItem(uiThemeKey, theme); } catch {}
+    }
+  },
+  setWarmapDepthPattern: (pattern) => {
+    set((state) =>
+      saveWorkspaceState(state, { warmapDepthPattern: pattern }),
+    );
+    if (typeof window !== "undefined") {
+      try { localStorage.setItem(warmapDepthPatternKey, pattern); } catch {}
+    }
+  },
+  setCurrentRoute: (route) =>
+    set((state) =>
+      state.currentRoute === route
+        ? {}
+        : saveWorkspaceState(state, { currentRoute: route }),
+    ),
+  setWarmapSnapEnabled: (enabled) =>
+    set((state) =>
+      saveWorkspaceState(state, { warmapSnapEnabled: enabled }),
+    ),
+  setWarmapViewport: (viewId, viewport) =>
+    set((state) => {
+      const current = state.warmapViewports[viewId];
+      if (
+        current &&
+        Math.abs(current.x - viewport.x) < 0.01 &&
+        Math.abs(current.y - viewport.y) < 0.01 &&
+        Math.abs(current.zoom - viewport.zoom) < 0.0001
+      ) {
+        return {};
+      }
+      return saveWorkspaceState(state, {
+        warmapViewports: {
+          ...state.warmapViewports,
+          [viewId]: viewport,
+        },
+      });
+    }),
   hydrate: async () => {
     if (typeof window === "undefined") return;
     if (get().hydrated) return;
-    const indexResult = await loadOrMigrateProjectIndex();
-    const index = indexResult.index;
-    if (!index.projects.length || !index.recentProjectId) {
-      set({
-        ...cloneStarter(),
-        ...resetUiState(),
-        projects: [],
-        currentProjectId: undefined,
-        startMenuOpen: true,
-        hydrated: true,
-        ...resetPersistenceState(),
-        storageNotice: indexResult.warning
-          ? { tone: "error", message: indexResult.warning }
-          : undefined,
-      });
-      return;
-    }
     try {
-      const record =
-        index.projects.find(
-          (project) => project.id === index.recentProjectId,
-        ) ?? index.projects[0];
-      const loaded = await loadProjectDocument(record);
-      const next = loaded.document;
-      const openedAt = nowIso();
-      const openedRecord = projectRecordFromDocument(next, openedAt);
-      const nextIndex = withProjectRecord(index, openedRecord);
-      const persistenceResult = await persistProjectIndex(nextIndex);
-      set({
-        ...next,
-        ...resetUiState(),
-        ...persistencePatchForSettledResult(persistenceResult),
-        projects: nextIndex.projects,
-        currentProjectId: openedRecord.id,
-        startMenuOpen: false,
-        hydrated: true,
-        storageNotice: loaded.warning
-          ? { tone: "error", message: loaded.warning }
-          : indexResult.warning
+      const indexResult = await withTimeout(
+        loadOrMigrateProjectIndex(),
+        8000,
+        "Timed out while loading project index",
+      );
+      const index = indexResult.index;
+      if (!index.projects.length || !index.recentProjectId) {
+        set({
+          ...cloneStarter(),
+          ...resetUiState(),
+          projects: [],
+          currentProjectId: undefined,
+          startMenuOpen: true,
+          hydrated: true,
+          ...resetPersistenceState(),
+          storageNotice: indexResult.warning
             ? { tone: "error", message: indexResult.warning }
-          : undefined,
-      });
+            : undefined,
+        });
+        return;
+      }
+      try {
+        const record =
+          index.projects.find(
+            (project) => project.id === index.recentProjectId,
+          ) ?? index.projects[0];
+        const loaded = await withTimeout(
+          loadProjectDocument(record),
+          8000,
+          `Timed out while loading project \"${record.name}\"`,
+        );
+        const next = loaded.document;
+        const openedAt = nowIso();
+        const openedRecord = projectRecordFromDocument(next, openedAt);
+        const nextIndex = withProjectRecord(index, openedRecord);
+        const persistenceResult = await persistProjectIndex(nextIndex);
+        set({
+          ...next,
+          ...uiStateFromDocument(next),
+          ...persistencePatchForSettledResult(persistenceResult),
+          projects: nextIndex.projects,
+          currentProjectId: openedRecord.id,
+          startMenuOpen: false,
+          hydrated: true,
+          storageNotice: loaded.warning
+            ? { tone: "error", message: loaded.warning }
+            : indexResult.warning
+              ? { tone: "error", message: indexResult.warning }
+            : undefined,
+        });
+      } catch (error) {
+        set({
+          ...cloneStarter(),
+          ...resetUiState(),
+          ...resetPersistenceState(),
+          projects: index.projects,
+          currentProjectId: undefined,
+          startMenuOpen: true,
+          hydrated: true,
+          storageNotice: {
+            tone: "error",
+            message: persistenceErrorMessage(
+              error,
+              "Could not load the recent project. Open another project or import a backup.",
+            ),
+          },
+        });
+      }
     } catch (error) {
       set({
         ...cloneStarter(),
         ...resetUiState(),
         ...resetPersistenceState(),
-        projects: index.projects,
+        projects: [],
         currentProjectId: undefined,
         startMenuOpen: true,
         hydrated: true,
@@ -1196,13 +1636,161 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           tone: "error",
           message: persistenceErrorMessage(
             error,
-            "Could not load the recent project. Open another project or import a backup.",
+            "WarRoom failed to initialize. Start menu opened with a fresh state.",
           ),
         },
       });
     }
   },
-  exportDocument: () => JSON.stringify(toDocument(get()), null, 2),
+  buildFullProjectExport: () =>
+    buildProjectExport(toDocument(get()), "full-project"),
+  buildAiSnapshotExport: () =>
+    buildProjectExport(toDocument(get()), "ai-snapshot"),
+  previewProjectImport: async ({ filename, bytes }) => {
+    try {
+      const parsed = await parseProjectImportArtifact(filename, bytes);
+      const token = uid("import");
+      const conflict = get().projects.some(
+        (project) => project.id === parsed.document.project.id,
+      );
+      const preview: ProjectImportPreview = {
+        token,
+        ...parsed.preview,
+        conflict,
+      };
+      set({
+        pendingProjectImport: {
+          token,
+          document: parsed.document,
+          preview,
+        },
+        storageNotice: undefined,
+      });
+      return preview;
+    } catch (error) {
+      const message = persistenceErrorMessage(
+        error,
+        "The selected project could not be read.",
+      );
+      const preview: ProjectImportPreview = {
+        token: uid("import-error"),
+        filename,
+        project: get().project,
+        sourceFormat: filename.toLowerCase().endsWith(".zip")
+          ? "v2-zip"
+          : "v2-json",
+        sourceAppVersion: "unknown",
+        schemaVersion: "unknown",
+        exportType: "legacy-full-project",
+        collectionCounts: {},
+        historyCount: 0,
+        checkpointCount: 0,
+        trashCount: 0,
+        warnings: [],
+        errors: [message],
+        conflict: false,
+      };
+      set({
+        pendingProjectImport: undefined,
+        storageNotice: { tone: "error", message },
+      });
+      return preview;
+    }
+  },
+  commitProjectImport: async (resolution) => {
+    const state = get();
+    const pending = state.pendingProjectImport;
+    if (!pending) {
+      return { ok: false, error: "No validated project import is pending." };
+    }
+    if (pending.preview.errors.length) {
+      return {
+        ok: false,
+        error: "Import is blocked until all validation errors are resolved.",
+      };
+    }
+
+    const now = nowIso();
+    const conflict = state.projects.some(
+      (project) => project.id === pending.document.project.id,
+    );
+    const importAsCopy = conflict && resolution === "copy";
+    const document: WarRoomDocument = importAsCopy
+      ? {
+          ...pending.document,
+          project: {
+            ...pending.document.project,
+            id: uid("project"),
+            name: `${pending.document.project.name} Imported copy`,
+            updatedAt: now,
+          },
+        }
+      : pending.document;
+    const record = projectRecordFromDocument(document, now);
+    const index = withProjectRecord(
+      {
+        version: 1,
+        projects: importAsCopy
+          ? state.projects
+          : state.projects.filter((project) => project.id !== record.id),
+        recentProjectId: record.id,
+      },
+      record,
+    );
+    const persistenceResult = await persistProjectSnapshot(
+      record.id,
+      document,
+      index,
+    );
+    const message = persistenceResult.ok
+      ? `${conflict && resolution === "replace" ? "Replaced" : "Imported"} "${document.project.name}".`
+      : `Import could not be saved: ${persistenceResult.error}`;
+    if (!persistenceResult.ok) {
+      set({
+        ...persistencePatchForSettledResult(persistenceResult),
+        storageNotice: { tone: "error", message },
+      });
+      return { ok: false, error: message };
+    }
+    set({
+      ...document,
+      ...uiStateFromDocument(document),
+      ...persistencePatchForSettledResult(persistenceResult),
+      projects: index.projects,
+      currentProjectId: record.id,
+      startMenuOpen: false,
+      hydrated: true,
+      saveVersion: state.saveVersion + 1,
+      pendingProjectImport: undefined,
+      storageNotice: { tone: "success", message },
+    });
+    return { ok: true, projectId: record.id, message };
+  },
+  clearProjectImportPreview: () => set({ pendingProjectImport: undefined }),
+  exportDocument: () => {
+    return JSON.stringify(get().buildFullProjectExport(), null, 2);
+  },
+  exportAuditLog: (format) => {
+    const state = get();
+    const content =
+      format === "csv"
+        ? auditCsv(state.activities)
+        : JSON.stringify(state.activities, null, 2);
+    set((current) =>
+      saveMutation(current, (document) =>
+        appendActivity(document, {
+          type: "Versions",
+          eventKind: "Import/Export",
+          source: "System",
+          title: `Exported audit log as ${format.toUpperCase()}`,
+          description: `${document.activities.length} immutable events`,
+          summary: `Exported ${document.activities.length} audit events`,
+          entities: [{ kind: "project", id: document.project.id, label: document.project.name }],
+        }),
+      ),
+    );
+    return content;
+  },
   openProject: async (projectId) => {
     const state = get();
     const record = state.projects.find((project) => project.id === projectId);
@@ -1218,7 +1806,7 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     const persistenceResult = await persistProjectIndex(index);
     set({
       ...document,
-      ...resetUiState(),
+      ...uiStateFromDocument(document),
       ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: projectId,
@@ -1245,7 +1833,7 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     );
     set({
       ...document,
-      ...resetUiState(),
+      ...uiStateFromDocument(document),
       ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: record.id,
@@ -1290,7 +1878,7 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     );
     set({
       ...document,
-      ...resetUiState(),
+      ...uiStateFromDocument(document),
       ...persistencePatchForSettledResult(persistenceResult),
       projects: index.projects,
       currentProjectId: duplicatedRecord.id,
@@ -1305,54 +1893,14 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     });
   },
   importProjectFromJson: async (content) => {
-    const parsed = parseProjectImport(content);
-    if (!parsed.ok) {
-      set({
-        storageNotice: { tone: "error", message: parsed.error },
-      });
-      return parsed;
-    }
-    const state = get();
-    const now = nowIso();
-    const document = {
-      ...parsed.document,
-      project: {
-        ...parsed.document.project,
-        id: uid("project"),
-        name: parsed.document.project.name || "Imported WarRoom",
-        updatedAt: now,
-      },
-    };
-    const record = projectRecordFromDocument(document, now);
-    const index = withProjectRecord(
-      { version: 1, projects: state.projects, recentProjectId: record.id },
-      record,
-    );
-    const persistenceResult = await persistProjectSnapshot(
-      record.id,
-      document,
-      index,
-    );
-    const message = persistenceResult.ok
-      ? `Imported "${document.project.name}".`
-      : `Imported "${document.project.name}", but saving failed: ${persistenceResult.error}`;
-    set({
-      ...document,
-      ...resetUiState(),
-      ...persistencePatchForSettledResult(persistenceResult),
-      projects: index.projects,
-      currentProjectId: record.id,
-      startMenuOpen: false,
-      hydrated: true,
-      saveVersion: state.saveVersion + 1,
-      storageNotice: {
-        tone: persistenceResult.ok ? "success" : "error",
-        message,
-      },
+    const preview = await get().previewProjectImport({
+      filename: "import.json",
+      bytes: new TextEncoder().encode(content),
     });
-    return persistenceResult.ok
-      ? { ok: true, projectId: record.id, message }
-      : { ok: false, error: message };
+    if (preview.errors.length) {
+      return { ok: false, error: preview.errors[0]! };
+    }
+    return get().commitProjectImport(preview.conflict ? "copy" : "replace");
   },
   deleteProject: async (projectId) => {
     const state = get();
@@ -1568,37 +2116,271 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
     ),
   resetLayout: () =>
     set((state) => saveLayout(state, structuredClone(defaultWorkspaceLayout))),
-  selectNode: (id) => set({ selectedNodeId: id }),
-  setActiveWarMapView: (viewId) =>
-    set(() => ({
-      activeWarMapViewId: viewId,
-      selectedNodeId: undefined,
+  selectNode: (id) =>
+    set((state) => ({
+      ...saveWorkspaceState(state, { selectedNodeId: id }),
+      selectedNodeIds: id ? [id] : [],
     })),
+  setSelectedNodes: (ids) =>
+    set((state) => ({
+      ...state,
+      selectedNodeIds: Array.from(new Set(ids.filter((id) => state.nodes.some((node) => node.id === id))),
+      ),
+    })),
+  setActiveWarMapView: (viewId) =>
+    set((state) =>
+      ({
+        ...saveWorkspaceState(state, {
+          activeWarMapViewId: viewId,
+          selectedNodeId: undefined,
+        }),
+        selectedNodeIds: [],
+      }),
+    ),
   openNotebookCategory: (category) =>
-    set(() => {
+    set((state) => {
       const surface = category === "Design Notes" ? "Frontend" : category;
       return {
-      selectedCategory: surface,
-      activeNotebookSurface: surface,
-      selectedNoteId: undefined,
-      selectedNodeId: undefined,
-    };
+        ...saveWorkspaceState(state, {
+          selectedCategory: surface,
+          activeNotebookSurface: surface,
+          selectedNoteId: undefined,
+          selectedNodeId: undefined,
+        }),
+        selectedNodeIds: [],
+        historyContextCategory:
+          surface === "Version History"
+            ? state.selectedCategory === "Version History"
+              ? state.historyContextCategory
+              : state.selectedCategory
+            : state.historyContextCategory,
+      };
     }),
   setSelectedCategory: (category) => get().openNotebookCategory(category),
   setActiveNotebookSurface: (surface) =>
-    set(() => {
+    set((state) => {
       const nextSurface = surface === "Design Notes" ? "Frontend" : surface;
       return {
-      activeNotebookSurface: nextSurface,
-      selectedCategory: nextSurface === "WarMap" ? get().selectedCategory : nextSurface,
-      selectedNoteId: undefined,
-      selectedNodeId: undefined,
-    };
+        ...saveWorkspaceState(state, {
+          activeNotebookSurface: nextSurface,
+          selectedCategory:
+            nextSurface === "WarMap" ? state.selectedCategory : nextSurface,
+          selectedNoteId: undefined,
+          selectedNodeId: undefined,
+        }),
+        selectedNodeIds: [],
+      };
     }),
-  setSelectedNote: (id) => set({ selectedNoteId: id }),
-  setNoteSearch: (value) => set({ noteSearch: value }),
-  setNoteTypeFilter: (value) => set({ noteTypeFilter: value }),
-  setActivityFilter: (value) => set({ activityFilter: value }),
+  setSelectedNote: (id) =>
+    set((state) => saveWorkspaceState(state, { selectedNoteId: id })),
+  setNoteSearch: (value) =>
+    set((state) => saveWorkspaceState(state, { noteSearch: value })),
+  setNoteTypeFilter: (value) =>
+    set((state) => saveWorkspaceState(state, { noteTypeFilter: value })),
+  setActivityFilter: (value) =>
+    set((state) => saveWorkspaceState(state, { activityFilter: value })),
+  createCheckpoint: (label, milestone = "checkpoint") => {
+    const checkpointId = uid("checkpoint");
+    set((state) =>
+      saveMutation(state, (document) => {
+        const eventId = uid("activity");
+        const timestamp = nowIso();
+        const checkpoint = {
+          id: checkpointId,
+          label: label.trim() || "Checkpoint",
+          milestone,
+          createdAt: timestamp,
+          eventId,
+          snapshot: coreSnapshot(document),
+        };
+        const event: ActivityEvent = {
+          id: eventId,
+          timestamp,
+          type: "Versions",
+          eventKind: "Import/Export",
+          source: "Manual",
+          impact: "Medium",
+          sessionId: sessionIdFor(timestamp, document.activities[0]),
+          title: `Created ${milestoneLabel(milestone)}`,
+          description: checkpoint.label,
+          summary: `Saved project state as "${checkpoint.label}"`,
+          checkpointId,
+          entities: [{ kind: "project", id: document.project.id, label: document.project.name }],
+        };
+        return {
+          ...document,
+          historyCheckpoints: [checkpoint, ...document.historyCheckpoints].slice(0, 20),
+          activities: [event, ...document.activities].slice(0, 500),
+          project: { ...document.project, updatedAt: timestamp },
+        };
+      }),
+    );
+    return checkpointId;
+  },
+  previewCheckpoint: (id) =>
+    get().historyCheckpoints.find((checkpoint) => checkpoint.id === id)?.snapshot,
+  restoreCheckpoint: (id) =>
+    set((state) =>
+      saveMutation(state, (document) => {
+        const checkpoint = document.historyCheckpoints.find((item) => item.id === id);
+        if (!checkpoint) return document;
+        const timestamp = nowIso();
+        const preRestoreId = uid("checkpoint");
+        const restoreEventId = uid("activity");
+        const preRestore = {
+          id: preRestoreId,
+          label: `Before restore: ${checkpoint.label}`,
+          milestone: "checkpoint" as const,
+          createdAt: timestamp,
+          eventId: restoreEventId,
+          snapshot: coreSnapshot(document),
+        };
+        const restored = checkpoint.snapshot;
+        const event: ActivityEvent = {
+          id: restoreEventId,
+          timestamp,
+          type: "Versions",
+          eventKind: "Import/Export",
+          source: "System",
+          impact: "High",
+          sessionId: sessionIdFor(timestamp, document.activities[0]),
+          title: `Restored checkpoint: "${checkpoint.label}"`,
+          description: "Full project state restored",
+          summary: "Restored notes, tasks, decisions, WarMap, and layout",
+          checkpointId: preRestoreId,
+          restoreOfEventId: checkpoint.eventId,
+          entities: [{ kind: "project", id: document.project.id, label: document.project.name }],
+          before: snapshotCounts(document),
+          after: snapshotCounts(restored),
+        };
+        return {
+          ...document,
+          ...structuredClone(restored),
+          project: { ...restored.project, updatedAt: timestamp },
+          historyCheckpoints: [preRestore, ...document.historyCheckpoints].slice(0, 20),
+          recycleBin: document.recycleBin,
+          activities: [event, ...document.activities].slice(0, 500),
+        };
+      }),
+    ),
+  restoreDeletedItem: (eventId) =>
+    set((state) =>
+      saveMutation(state, (document) => {
+        const event = document.activities.find((item) => item.id === eventId);
+        const entity = event?.entities?.[0];
+        if (!event || !entity) return document;
+        const deleted = document.recycleBin.find(
+          (item) => item.entityId === entity.id && item.entityKind === entity.kind,
+        );
+        if (!deleted) return document;
+        let next = document;
+        if (deleted.entityKind === "note") {
+          const { __linkedDecisionIds, ...notePayload } = deleted.payload;
+          const note = notePayload as unknown as Note;
+          const decisionIds = Array.isArray(__linkedDecisionIds)
+            ? __linkedDecisionIds.filter((id): id is string => typeof id === "string")
+            : [];
+          next = {
+            ...next,
+            notes: [note, ...next.notes],
+            nodes: next.nodes.map((node) =>
+              note.linkedNodeIds.includes(node.id)
+                ? { ...node, linkedNoteIds: uniqueIds([...node.linkedNoteIds, note.id]) }
+                : node,
+            ),
+            tasks: next.tasks.map((task) =>
+              note.linkedTaskIds.includes(task.id)
+                ? { ...task, linkedNoteIds: uniqueIds([...task.linkedNoteIds, note.id]) }
+                : task,
+            ),
+            decisions: next.decisions.map((decision) =>
+              decisionIds.includes(decision.id)
+                ? { ...decision, linkedNoteIds: uniqueIds([...decision.linkedNoteIds, note.id]) }
+                : decision,
+            ),
+          };
+        } else if (deleted.entityKind === "task") {
+          const task = deleted.payload as unknown as Task;
+          next = {
+            ...next,
+            tasks: [task, ...next.tasks],
+            nodes: next.nodes.map((node) =>
+              node.id === task.linkedNodeId
+                ? { ...node, linkedTaskIds: uniqueIds([...node.linkedTaskIds, task.id]) }
+                : node,
+            ),
+            notes: next.notes.map((note) =>
+              task.linkedNoteIds.includes(note.id)
+                ? { ...note, linkedTaskIds: uniqueIds([...note.linkedTaskIds, task.id]) }
+                : note,
+            ),
+          };
+        } else if (deleted.entityKind === "decision") {
+          const decision = deleted.payload as unknown as Decision;
+          next = {
+            ...next,
+            decisions: [decision, ...next.decisions],
+            nodes: next.nodes.map((node) =>
+              node.id === decision.linkedNodeId
+                ? { ...node, linkedDecisionIds: uniqueIds([...node.linkedDecisionIds, decision.id]) }
+                : node,
+            ),
+          };
+        } else if (deleted.entityKind === "node") {
+          const { __connectedEdges, ...nodePayload } = deleted.payload;
+          const node = nodePayload as unknown as WarMapNode;
+          const connectedEdges = Array.isArray(__connectedEdges)
+            ? (__connectedEdges as WarMapEdge[])
+            : [];
+          next = {
+            ...next,
+            nodes: [...next.nodes, node],
+            edges: [...next.edges, ...connectedEdges],
+            notes: next.notes.map((note) =>
+              node.linkedNoteIds.includes(note.id)
+                ? { ...note, linkedNodeIds: uniqueIds([...note.linkedNodeIds, node.id]) }
+                : note,
+            ),
+            tasks: next.tasks.map((task) =>
+              node.linkedTaskIds.includes(task.id)
+                ? { ...task, linkedNodeId: node.id }
+                : task,
+            ),
+            decisions: next.decisions.map((decision) =>
+              node.linkedDecisionIds.includes(decision.id)
+                ? { ...decision, linkedNodeId: node.id }
+                : decision,
+            ),
+          };
+        } else if (deleted.entityKind === "edge") {
+          next = { ...next, edges: [...next.edges, deleted.payload as unknown as WarMapEdge] };
+        }
+        return appendActivity(
+          {
+            ...next,
+            recycleBin: next.recycleBin.filter(
+              (item) =>
+                !(
+                  item.entityKind === deleted.entityKind &&
+                  item.entityId === deleted.entityId
+                ),
+            ),
+          },
+          {
+            type: event.type,
+            eventKind: event.eventKind,
+            source: "System",
+            impact: "Medium",
+            title: `Restored ${deleted.entityKind}: "${deleted.label}"`,
+            description: "Recovered from recycle bin",
+            summary: `Recovered deleted ${deleted.entityKind}`,
+            restoreOfEventId: event.id,
+            entities: [{ kind: deleted.entityKind, id: deleted.entityId, label: deleted.label }],
+            after: deleted.payload,
+          },
+        );
+      }),
+    ),
   updateProject: (patch) =>
     set((state) =>
       saveMutation(state, (document) => ({
@@ -1673,9 +2455,14 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, notes: [nextNote, ...document.notes], nodes },
           {
             type: nextNote.type === "Research item" ? "Research" : "Notes",
+            eventKind: "Note",
             title: `Created note: "${nextNote.title}"`,
             description: nextNote.category,
+            summary: `Created note in ${nextNote.category}`,
+            category: nextNote.category,
             relatedObjectId: nextNote.id,
+            entities: [{ kind: "note", id: nextNote.id, label: nextNote.title }],
+            after: auditFields(nextNote),
           },
         );
       }),
@@ -1685,6 +2472,8 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   updateNote: (id, patch) =>
     set((state) =>
       saveMutation(state, (document) => {
+        const previousNote = document.notes.find((note) => note.id === id);
+        if (!previousNote) return document;
         const linkedNodeIdsChanged = Object.prototype.hasOwnProperty.call(
           patch,
           "linkedNodeIds",
@@ -1735,18 +2524,38 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           },
           {
             type: "Notes",
-            title: "Updated note",
+            eventKind: "Note",
+            coalesceKey: `note:${id}:edit`,
+            title: "Edited note",
             description: patch.title ?? "Note details changed",
+            summary: summarizePatch("Note", previousNote, {
+              ...previousNote,
+              ...nextPatch,
+            }),
+            category: (nextPatch.category ?? previousNote.category) as string,
             relatedObjectId: id,
+            entities: [
+              {
+                kind: "note",
+                id,
+                label: String(nextPatch.title ?? previousNote.title),
+              },
+            ],
+            before: auditFields(previousNote),
+            after: auditFields({ ...previousNote, ...nextPatch }),
           },
         );
       }),
     ),
   deleteNote: (id) =>
     set((state) =>
-      ({
-        ...saveMutation(state, (document) =>
-          appendActivity(
+      {
+        const selected = state.notes.find((note) => note.id === id);
+        return {
+        ...saveMutation(state, (document) => {
+          const note = document.notes.find((item) => item.id === id);
+          if (!note) return document;
+          return appendActivity(
             {
               ...document,
               notes: document.notes.filter((note) => note.id !== id),
@@ -1768,17 +2577,43 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
                   (noteId) => noteId !== id,
                 ),
               })),
+              recycleBin: [
+                {
+                  id: uid("deleted"),
+                  entityKind: "note" as const,
+                  entityId: note.id,
+                  label: note.title,
+                  deletedAt: nowIso(),
+                  payload: {
+                    ...(note as unknown as Record<string, unknown>),
+                    __linkedDecisionIds: document.decisions
+                      .filter((decision) => decision.linkedNoteIds.includes(note.id))
+                      .map((decision) => decision.id),
+                  },
+                },
+                ...document.recycleBin,
+              ].slice(0, 100),
             },
             {
               type: "Notes",
+              eventKind: "Note",
+              impact: "High",
               title: "Deleted note",
               description: "Removed note and links",
+              summary: `Deleted note "${note.title}"`,
+              category: note.category,
               relatedObjectId: id,
+              entities: [{ kind: "note", id, label: note.title }],
+              before: auditFields(note),
             },
-          ),
-        ),
+          );
+        }),
         selectedNoteId: state.selectedNoteId === id ? undefined : state.selectedNoteId,
-      }),
+        storageNotice: selected
+          ? { tone: "info", message: `"${selected.title}" can be recovered from Version History.` }
+          : state.storageNotice,
+      };
+      },
     ),
   addTask: (input) =>
     set((state) =>
@@ -1830,9 +2665,14 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, tasks: [task, ...document.tasks], nodes },
           {
             type: task.category === "Bugs" ? "Bugs" : "Tasks",
+            eventKind: "Task",
             title: `Created task: "${task.title}"`,
             description: task.status,
+            summary: `Created task in ${task.status}`,
+            category: task.category,
             relatedObjectId: task.id,
+            entities: [{ kind: "task", id: task.id, label: task.title }],
+            after: auditFields(task),
           },
         );
       }),
@@ -1840,6 +2680,8 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   updateTask: (id, patch) =>
     set((state) =>
       saveMutation(state, (document) => {
+        const previousTask = document.tasks.find((task) => task.id === id);
+        if (!previousTask) return document;
         const linkedNodeChanged = Object.prototype.hasOwnProperty.call(
           patch,
           "linkedNodeId",
@@ -1881,50 +2723,133 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, tasks, nodes },
           {
             type: patch.category === "Bugs" ? "Bugs" : "Tasks",
-            title: "Updated task",
+            eventKind: "Task",
+            coalesceKey: `task:${id}:edit`,
+            title: "Edited task",
             description: patch.status ?? patch.title ?? "Task details changed",
+            summary: summarizePatch("Task", previousTask, {
+              ...previousTask,
+              ...nextPatch,
+            }),
+            category: String(nextPatch.category ?? previousTask.category),
             relatedObjectId: id,
+            entities: [
+              {
+                kind: "task",
+                id,
+                label: String(nextPatch.title ?? previousTask.title),
+              },
+            ],
+            before: auditFields(previousTask),
+            after: auditFields({ ...previousTask, ...nextPatch }),
           },
         );
       }),
     ),
   moveTask: (id, patch) =>
     set((state) =>
-      saveMutation(state, (document) =>
-        appendActivity(
+      saveMutation(state, (document) => {
+        const previousTask = document.tasks.find((task) => task.id === id);
+        if (!previousTask) return document;
+        const nextTask = { ...previousTask, ...patch, updatedAt: nowIso() };
+        return appendActivity(
           {
             ...document,
             tasks: document.tasks.map((task) =>
-              task.id === id ? { ...task, ...patch, updatedAt: nowIso() } : task,
+              task.id === id ? nextTask : task,
             ),
           },
           {
             type: "Tasks",
+            eventKind: "Task",
             title: "Moved task",
             description: patch.status ?? patch.assignedRoleId ?? "Task position changed",
+            summary: summarizePatch("Task", previousTask, nextTask),
+            category: previousTask.category,
             relatedObjectId: id,
+            entities: [{ kind: "task", id, label: previousTask.title }],
+            before: auditFields(previousTask),
+            after: auditFields(nextTask),
           },
-        ),
-      ),
+        );
+      }),
+    ),
+  deleteTask: (id) =>
+    set((state) =>
+      saveMutation(state, (document) => {
+        const task = document.tasks.find((item) => item.id === id);
+        if (!task) return document;
+        return appendActivity(
+          {
+            ...document,
+            tasks: document.tasks.filter((item) => item.id !== id),
+            nodes: document.nodes.map((node) => ({
+              ...node,
+              linkedTaskIds: node.linkedTaskIds.filter((taskId) => taskId !== id),
+            })),
+            notes: document.notes.map((note) => ({
+              ...note,
+              linkedTaskIds: note.linkedTaskIds.filter((taskId) => taskId !== id),
+            })),
+            decisions: document.decisions.map((decision) => ({
+              ...decision,
+              linkedTaskIds: decision.linkedTaskIds.filter((taskId) => taskId !== id),
+            })),
+            recycleBin: [
+              {
+                id: uid("deleted"),
+                entityKind: "task" as const,
+                entityId: task.id,
+                label: task.title,
+                deletedAt: nowIso(),
+                payload: task as unknown as Record<string, unknown>,
+              },
+              ...document.recycleBin,
+            ].slice(0, 100),
+          },
+          {
+            type: "Tasks",
+            eventKind: "Task",
+            impact: "High",
+            title: "Deleted task",
+            description: "Removed task and links",
+            summary: `Deleted task "${task.title}"`,
+            category: task.category,
+            relatedObjectId: task.id,
+            entities: [{ kind: "task", id: task.id, label: task.title }],
+            before: auditFields(task),
+          },
+        );
+      }),
     ),
   setTaskAgentPacket: (id, patch) =>
     set((state) =>
-      saveMutation(state, (document) =>
-        appendActivity(
+      saveMutation(state, (document) => {
+        const previousTask = document.tasks.find((task) => task.id === id);
+        if (!previousTask) return document;
+        const nextTask = { ...previousTask, ...patch, updatedAt: nowIso() };
+        return appendActivity(
           {
             ...document,
             tasks: document.tasks.map((task) =>
-              task.id === id ? { ...task, ...patch, updatedAt: nowIso() } : task,
+              task.id === id ? nextTask : task,
             ),
           },
           {
             type: "Tasks",
-            title: "Updated agent packet",
+            eventKind: "Task",
+            coalesceKey: `task:${id}:agent-packet`,
+            title: "Edited task agent packet",
             description: "Task handoff details changed",
+            summary: "Task agent handoff details changed",
+            category: previousTask.category,
             relatedObjectId: id,
+            entities: [{ kind: "task", id, label: previousTask.title }],
+            before: auditFields(previousTask),
+            after: auditFields(nextTask),
           },
-        ),
-      ),
+        );
+      }),
     ),
   markTaskBlocked: (id, reason) =>
     set((state) =>
@@ -2016,9 +2941,13 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, decisions: [decision, ...document.decisions], nodes },
           {
             type: "Decisions",
+            eventKind: "Decision",
             title: `Created decision: "${decision.title}"`,
             description: decision.status,
+            summary: `Recorded ${decision.status} decision`,
             relatedObjectId: decision.id,
+            entities: [{ kind: "decision", id: decision.id, label: decision.title }],
+            after: auditFields(decision),
           },
         );
       }),
@@ -2026,6 +2955,8 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   updateDecision: (id, patch) =>
     set((state) =>
       saveMutation(state, (document) => {
+        const previousDecision = document.decisions.find((decision) => decision.id === id);
+        if (!previousDecision) return document;
         const linkedNodeChanged = Object.prototype.hasOwnProperty.call(
           patch,
           "linkedNodeId",
@@ -2078,10 +3009,66 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           },
           {
             type: "Decisions",
-            title: "Updated decision",
+            eventKind: "Decision",
+            coalesceKey: `decision:${id}:edit`,
+            title: "Edited decision",
             description:
               patch.status ?? patch.title ?? "Decision details changed",
+            summary: summarizePatch("Decision", previousDecision, {
+              ...previousDecision,
+              ...nextPatch,
+            }),
             relatedObjectId: id,
+            entities: [
+              {
+                kind: "decision",
+                id,
+                label: String(nextPatch.title ?? previousDecision.title),
+              },
+            ],
+            before: auditFields(previousDecision),
+            after: auditFields({ ...previousDecision, ...nextPatch }),
+          },
+        );
+      }),
+    ),
+  deleteDecision: (id) =>
+    set((state) =>
+      saveMutation(state, (document) => {
+        const decision = document.decisions.find((item) => item.id === id);
+        if (!decision) return document;
+        return appendActivity(
+          {
+            ...document,
+            decisions: document.decisions.filter((item) => item.id !== id),
+            nodes: document.nodes.map((node) => ({
+              ...node,
+              linkedDecisionIds: node.linkedDecisionIds.filter(
+                (decisionId) => decisionId !== id,
+              ),
+            })),
+            recycleBin: [
+              {
+                id: uid("deleted"),
+                entityKind: "decision" as const,
+                entityId: decision.id,
+                label: decision.title,
+                deletedAt: nowIso(),
+                payload: decision as unknown as Record<string, unknown>,
+              },
+              ...document.recycleBin,
+            ].slice(0, 100),
+          },
+          {
+            type: "Decisions",
+            eventKind: "Decision",
+            impact: "High",
+            title: "Deleted decision",
+            description: "Removed decision and links",
+            summary: `Deleted decision "${decision.title}"`,
+            relatedObjectId: decision.id,
+            entities: [{ kind: "decision", id: decision.id, label: decision.title }],
+            before: auditFields(decision),
           },
         );
       }),
@@ -3513,9 +4500,14 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, nodes: [...document.nodes, node] },
           {
             type: "WarMap changes",
+            eventKind: "WarMap",
             title: `Added WarMap node: "${node.title}"`,
             description: `${node.category} / ${viewId}`,
+            summary: `Added node to ${viewId}`,
+            category: node.targetCategory ?? node.category,
             relatedObjectId: node.id,
+            entities: [{ kind: "node", id: node.id, label: node.title }],
+            after: auditFields(node),
           },
         );
       }),
@@ -3562,6 +4554,8 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   updateNode: (id, patch) =>
     set((state) =>
       saveMutation(state, (document) => {
+        const previousNode = document.nodes.find((node) => node.id === id);
+        if (!previousNode) return document;
         const nextPatch: Partial<WarMapNode> = {
           ...patch,
           ...(patch.size ? { size: normalizeNodeSize(patch.size) } : {}),
@@ -3577,18 +4571,36 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           },
           {
             type: "WarMap changes",
-            title: "Updated WarMap node",
+            eventKind: "WarMap",
+            coalesceKey: `node:${id}:edit`,
+            title: "Edited WarMap node",
             description:
               nextPatch.title ?? nextPatch.status ?? "Node details changed",
+            summary: summarizePatch("WarMap node", previousNode, {
+              ...previousNode,
+              ...nextPatch,
+            }),
+            category: String(nextPatch.targetCategory ?? nextPatch.category ?? previousNode.targetCategory ?? previousNode.category),
             relatedObjectId: id,
+            entities: [
+              {
+                kind: "node",
+                id,
+                label: String(nextPatch.title ?? previousNode.title),
+              },
+            ],
+            before: auditFields(previousNode),
+            after: auditFields({ ...previousNode, ...nextPatch }),
           },
         );
       }),
     ),
   deleteNode: (id) =>
     set((state) =>
-      saveWithHistory(state, (document) =>
-        appendActivity(
+      saveWithHistory(state, (document) => {
+        const deletedNode = document.nodes.find((node) => node.id === id);
+        if (!deletedNode) return document;
+        return appendActivity(
           {
             ...document,
             nodes: document.nodes
@@ -3775,15 +4787,37 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
                   }
                 : signal,
             ),
+            recycleBin: [
+              {
+                id: uid("deleted"),
+                entityKind: "node" as const,
+                entityId: deletedNode.id,
+                label: deletedNode.title,
+                deletedAt: nowIso(),
+                payload: {
+                  ...(deletedNode as unknown as Record<string, unknown>),
+                  __connectedEdges: document.edges.filter(
+                    (edge) => edge.source === id || edge.target === id,
+                  ),
+                },
+              },
+              ...document.recycleBin,
+            ].slice(0, 100),
           },
           {
             type: "WarMap changes",
+            eventKind: "WarMap",
+            impact: "High",
             title: "Deleted WarMap node",
             description: "Removed node and its edges",
+            summary: `Deleted node "${deletedNode.title}" and connected links`,
+            category: deletedNode.targetCategory ?? deletedNode.category,
             relatedObjectId: id,
+            entities: [{ kind: "node", id, label: deletedNode.title }],
+            before: auditFields(deletedNode),
           },
-        ),
-      ),
+        );
+      }),
     ),
   setNodePosition: (id, position) =>
     set((state) =>
@@ -3803,13 +4837,6 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
         if (!sourceNode || !targetNode) return document;
         if (sourceNode.viewId !== targetNode.viewId) return document;
         const viewId = sourceNode.viewId;
-        const edgeExists = document.edges.some(
-          (edge) =>
-            edge.viewId === viewId &&
-            edge.source === source &&
-            edge.target === target,
-        );
-        if (edgeExists) return document;
         const edge: WarMapEdge = {
           id: uid("edge"),
           viewId,
@@ -3824,9 +4851,17 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
           { ...document, edges: [...document.edges, edge] },
           {
             type: "WarMap changes",
+            eventKind: "WarMap",
             title: "Connected WarMap nodes",
             description: `${source} -> ${target}`,
+            summary: `${sourceNode.title} -> ${targetNode.title}`,
             relatedObjectId: edge.id,
+            entities: [
+              { kind: "edge", id: edge.id, label: "WarMap connection" },
+              { kind: "node", id: sourceNode.id, label: sourceNode.title },
+              { kind: "node", id: targetNode.id, label: targetNode.title },
+            ],
+            after: edge as unknown as Record<string, unknown>,
           },
         );
       }),
@@ -3898,20 +4933,38 @@ export const useWarRoomStore = create<WarRoomState>((set, get) => ({
   },
   deleteEdge: (id) =>
     set((state) =>
-      saveWithHistory(state, (document) =>
-        appendActivity(
+      saveWithHistory(state, (document) => {
+        const deletedEdge = document.edges.find((edge) => edge.id === id);
+        if (!deletedEdge) return document;
+        return appendActivity(
           {
             ...document,
             edges: document.edges.filter((edge) => edge.id !== id),
+            recycleBin: [
+              {
+                id: uid("deleted"),
+                entityKind: "edge" as const,
+              entityId: deletedEdge.id,
+                label: "WarMap connection",
+                deletedAt: nowIso(),
+                payload: deletedEdge as unknown as Record<string, unknown>,
+              },
+              ...document.recycleBin,
+            ].slice(0, 100),
           },
           {
             type: "WarMap changes",
+            eventKind: "WarMap",
+            impact: "High",
             title: "Removed connection",
             description: `Deleted edge ${id}`,
+            summary: `Removed ${deletedEdge.source} -> ${deletedEdge.target}`,
             relatedObjectId: id,
+            entities: [{ kind: "edge", id, label: "WarMap connection" }],
+            before: deletedEdge as unknown as Record<string, unknown>,
           },
-        ),
-      ),
+        );
+      }),
     ),
   pushHistory: () =>
     set((state) => ({

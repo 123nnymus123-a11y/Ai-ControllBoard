@@ -1,6 +1,7 @@
 import {
   defaultWarMapViews,
   defaultWorkspaceLayout,
+  defaultWorkspaceSession,
   type PlanningRole,
   type WarMapEdge,
   type WarMapNode,
@@ -536,8 +537,11 @@ export const starterDocument: WarRoomDocument = {
   backendUsageSnapshots: [],
   backendReliabilitySignals: [],
   activities: [],
+  historyCheckpoints: [],
+  recycleBin: [],
   roles: starterRoles,
   layout: defaultWorkspaceLayout,
+  workspaceSession: defaultWorkspaceSession,
   nodes: [
     ...overviewNodes,
     ...ideaNodes,

@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { starterDocument } from "./starter-data";
 import {
+  buildProjectExport,
+  serializeProjectExport,
+} from "./project-transfer";
+import {
   documentFromStoredRaw,
   normalizeDocument,
   parseProjectImport,
   persistencePatchForResult,
   persistWithRetry,
+  useWarRoomStore,
 } from "./store";
 import type { ProjectRecord, WarRoomDocument } from "./types";
 
@@ -132,4 +137,135 @@ test("normalization preserves non-overview WarMap view ids", () => {
   assert.equal(normalized.nodes[0]?.targetViewId, "backend");
   assert.deepEqual(normalized.nodes[0]?.position, { x: 10, y: 20 });
   assert.equal(normalized.edges[0]?.viewId, "frontend");
+});
+
+test("addEdge allows multiple edges between the same node pair", () => {
+  const store = useWarRoomStore;
+  const previous = {
+    nodes: structuredClone(store.getState().nodes),
+    edges: structuredClone(store.getState().edges),
+    activeWarMapViewId: store.getState().activeWarMapViewId,
+  };
+
+  try {
+    const source = {
+      ...structuredClone(starterDocument.nodes[0]),
+      id: "node_source_same_pair",
+      viewId: "overview" as const,
+      position: { x: 40, y: 60 },
+    };
+    const target = {
+      ...structuredClone(starterDocument.nodes[0]),
+      id: "node_target_same_pair",
+      viewId: "overview" as const,
+      position: { x: 420, y: 260 },
+    };
+
+    store.setState({
+      nodes: [source, target],
+      edges: [],
+      activeWarMapViewId: "overview",
+    });
+
+    const { addEdge } = store.getState();
+    addEdge(source.id, target.id, "right", "left");
+    addEdge(source.id, target.id, "right", "left");
+    addEdge(source.id, target.id, "bottom", "top");
+
+    const matchingEdges = store
+      .getState()
+      .edges.filter((edge) => edge.source === source.id && edge.target === target.id && edge.viewId === "overview");
+
+    assert.equal(matchingEdges.length, 3);
+    assert.equal(new Set(matchingEdges.map((edge) => edge.id)).size, 3);
+  } finally {
+    store.setState(previous);
+  }
+});
+
+test("addEdge still rejects cross-view node connections", () => {
+  const store = useWarRoomStore;
+  const previous = {
+    nodes: structuredClone(store.getState().nodes),
+    edges: structuredClone(store.getState().edges),
+    activeWarMapViewId: store.getState().activeWarMapViewId,
+  };
+
+  try {
+    const source = {
+      ...structuredClone(starterDocument.nodes[0]),
+      id: "node_source_cross_view",
+      viewId: "overview" as const,
+      position: { x: 100, y: 120 },
+    };
+    const target = {
+      ...structuredClone(starterDocument.nodes[0]),
+      id: "node_target_cross_view",
+      viewId: "frontend" as const,
+      position: { x: 500, y: 320 },
+    };
+
+    store.setState({
+      nodes: [source, target],
+      edges: [],
+      activeWarMapViewId: "overview",
+    });
+
+    store.getState().addEdge(source.id, target.id, "right", "left");
+
+    assert.equal(store.getState().edges.length, 0);
+  } finally {
+    store.setState(previous);
+  }
+});
+
+test("import conflicts support copy and replace without remapping entity IDs", async () => {
+  const store = useWarRoomStore;
+  const previous = store.getState();
+  const source = structuredClone(starterDocument);
+  const record: ProjectRecord = {
+    ...source.project,
+    lastOpenedAt: source.project.updatedAt,
+  };
+
+  try {
+    store.setState({
+      ...source,
+      projects: [record],
+      currentProjectId: source.project.id,
+      hydrated: true,
+    });
+    const content = serializeProjectExport(
+      buildProjectExport(source, "full-project"),
+    );
+    const preview = await store.getState().previewProjectImport({
+      filename: "project.json",
+      bytes: new TextEncoder().encode(content),
+    });
+    assert.equal(preview.conflict, true);
+
+    const copyResult = await store.getState().commitProjectImport("copy");
+    assert.equal(copyResult.ok, true);
+    assert.notEqual(store.getState().project.id, source.project.id);
+    assert.match(store.getState().project.name, /Imported copy$/);
+    assert.deepEqual(
+      store.getState().nodes.map((node) => node.id),
+      source.nodes.map((node) => node.id),
+    );
+
+    await store.getState().previewProjectImport({
+      filename: "project.json",
+      bytes: new TextEncoder().encode(content),
+    });
+    const replaceResult = await store.getState().commitProjectImport("replace");
+    assert.equal(replaceResult.ok, true);
+    assert.equal(store.getState().project.id, source.project.id);
+    assert.equal(
+      store.getState().projects.filter((project) => project.id === source.project.id)
+        .length,
+      1,
+    );
+  } finally {
+    store.setState(previous, true);
+  }
 });

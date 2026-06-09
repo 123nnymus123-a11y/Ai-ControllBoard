@@ -1,0 +1,4 @@
+The Program should document what each AI agent has done in the past. Why so that in large repos bugs that have underlying systematic problems could be easier to solve. Since there is avialbe documentation for what was changed and when the bug was first noted. That means if a bug is noted you can see which agent caused it in what area code was changed and what code was changed. 
+
+
+How can Agent be implemnted into my program and how can skillxs be auto deployed.

@@ -97,10 +97,16 @@ function DashboardWorkspace() {
 
   const columns = useMemo(() => {
     const next: string[] = [];
-    if (showNotebook) next.push(`${layout.panels.notebook.size}px`, "6px");
+    if (showNotebook) {
+      next.push(`minmax(220px, min(${layout.panels.notebook.size}px, 28vw))`, "6px");
+    }
     next.push("minmax(0, 1fr)");
-    if (showPlanning) next.push("6px", `${layout.panels.planning.size}px`);
-    if (dockNodeDetail) next.push("6px", `${layout.panels.nodeDetail.size}px`);
+    if (showPlanning) {
+      next.push("6px", `minmax(220px, min(${layout.panels.planning.size}px, 28vw))`);
+    }
+    if (dockNodeDetail) {
+      next.push("6px", `minmax(260px, min(${layout.panels.nodeDetail.size}px, 32vw))`);
+    }
     return next.join(" ");
   }, [dockNodeDetail, layout.panels.nodeDetail.size, layout.panels.notebook.size, layout.panels.planning.size, showNotebook, showPlanning]);
 
@@ -110,9 +116,9 @@ function DashboardWorkspace() {
 
   if (fullscreenPanel) {
     return (
-      <div className="h-screen overflow-hidden bg-board-950 text-slate-100">
+      <div className="grid h-screen grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-board-950 text-slate-100">
         <WorkspaceToolbar openHelp={openHelp} fullscreenPanel={fullscreenPanel} hidden={hidden} />
-        <div className="h-[calc(100vh-56px)] min-h-0 p-3">
+        <div className="min-h-0 p-3">
           <FullscreenPanel panelId={fullscreenPanel} />
         </div>
         {helpOpen && <HelpSurface activeTab={helpTab} setActiveTab={setHelpTab} onClose={() => setHelpOpen(false)} />}
@@ -121,7 +127,17 @@ function DashboardWorkspace() {
   }
 
   return (
-    <div className={cn("grid h-screen overflow-hidden bg-board-950 text-slate-100", showActivity ? "" : "grid-rows-[104px_56px_1fr]")} style={showActivity ? { gridTemplateRows: `104px 56px minmax(0,1fr) 6px ${layout.panels.activity.size}px` } : undefined}>
+    <div
+      className={cn(
+        "grid h-screen overflow-hidden bg-board-950 text-slate-100",
+        showActivity ? "" : "grid-rows-[auto_auto_minmax(0,1fr)]",
+      )}
+      style={
+        showActivity
+          ? { gridTemplateRows: `auto auto minmax(0,1fr) 6px ${layout.panels.activity.size}px` }
+          : undefined
+      }
+    >
       <TopCommandBar />
       <WorkspaceToolbar openHelp={openHelp} hidden={hidden} />
       <div className="relative grid min-h-0" style={{ gridTemplateColumns: columns }}>
@@ -168,20 +184,20 @@ function WorkspaceToolbar({
   }
 
   return (
-    <div className="flex h-[56px] items-center justify-between border-b border-slate-800/80 bg-board-900 px-3">
-      <div className="flex items-center gap-2">
+    <div className="flex min-h-[56px] flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-board-900 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
         <ControlButton variant="ghost" onClick={() => openHelp("shortcuts")} title="Open shortcuts and commands">
           <Keyboard size={14} /> Shortcuts
         </ControlButton>
         <details className="relative">
-          <summary className="inline-flex h-10 cursor-pointer list-none items-center gap-2 rounded border border-slate-700/80 bg-slate-950/30 px-4 text-sm font-medium text-slate-300 hover:border-slate-500 hover:text-white">
+          <summary className="inline-flex h-10 cursor-pointer list-none items-center gap-2 rounded border border-slate-700/80 bg-slate-950/30 px-4 text-sm font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100">
             <PanelLeftOpen size={14} /> Panels
           </summary>
           <div className="absolute left-0 top-9 z-40 w-52 rounded border border-slate-700 bg-board-950 p-2 shadow-2xl">
             {workspacePanelIds.map((panelId) => (
               <button key={panelId} onClick={() => togglePanel(panelId)} className="flex w-full items-center justify-between rounded px-2 py-2 text-left text-xs text-slate-300 hover:bg-board-800">
                 <span>{panelNames[panelId]}</span>
-                <span className={hidden.includes(panelId) ? "text-amber-300" : "text-slate-600"}>{hidden.includes(panelId) ? "Hidden" : "Shown"}</span>
+                <span className={hidden.includes(panelId) ? "text-warning-300" : "text-slate-600"}>{hidden.includes(panelId) ? "Hidden" : "Shown"}</span>
               </button>
             ))}
           </div>
@@ -190,7 +206,7 @@ function WorkspaceToolbar({
           <RotateCcw size={14} /> Reset layout
         </ControlButton>
       </div>
-      <div className="flex items-center gap-2 text-xs text-slate-500">
+      <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">
         {fullscreenPanel ? (
           <ControlButton onClick={() => setFullscreenPanel(undefined)}>
             <Minimize2 size={14} /> Exit {panelNames[fullscreenPanel]}
@@ -230,7 +246,7 @@ function ResizeHandle({ orientation, onResize }: { orientation: "vertical" | "ho
     window.addEventListener("pointerup", onUp);
   }
 
-  return <div onPointerDown={startResize} className={cn("bg-board-950 transition hover:bg-cyan-400/30", orientation === "vertical" ? "cursor-col-resize border-x border-slate-800/80" : "cursor-row-resize border-y border-slate-800/80")} />;
+  return <div onPointerDown={startResize} className={cn("bg-board-950 transition hover:bg-accent-400/30", orientation === "vertical" ? "cursor-col-resize border-x border-slate-800/80" : "cursor-row-resize border-y border-slate-800/80")} />;
 }
 
 function EmptyPanel({ panelId, restorePanel }: { panelId: PanelId; restorePanel: (panelId: PanelId) => void }) {
@@ -332,8 +348,8 @@ function HelpSurface({
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 pt-24 backdrop-blur-sm">
-      <div className="w-[520px] max-w-[calc(100vw-32px)] rounded border border-slate-700 bg-board-950 p-2 shadow-2xl">
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/45 p-4 pt-16 backdrop-blur-sm sm:pt-24">
+      <div className="w-[520px] max-w-full rounded border border-slate-700 bg-board-950 p-2 shadow-2xl">
         <div className="border-b border-slate-800 px-3 py-2">
           <div className="text-[11px] uppercase text-slate-500">Workspace help</div>
           <div className="mt-2 flex gap-1">
@@ -344,7 +360,7 @@ function HelpSurface({
                 className={cn(
                   "h-8 rounded border px-3 text-xs capitalize",
                   activeTab === tab
-                    ? "border-cyan-400/35 bg-cyan-400/10 text-cyan-100"
+                    ? "border-accent-400/35 bg-accent-400/10 text-accent-100"
                     : "border-slate-800 bg-board-950/70 text-slate-400 hover:border-slate-600 hover:text-slate-100",
                 )}
               >
